@@ -1,6 +1,6 @@
 # Movie Recommendation Engine
 
-**Status:** Rating loader, popularity baseline, time-based validation scoring and a user-neighbour recommender are implemented. Analysis uses MovieLens 32M (10,000-user sample for development); see [results](docs/EVALUATION.md). The test window is unscored. No embeddings, LLM layer or UI yet. Data, file and catalogue notes below that mention the v3 database describe the earlier small kit, which holds the film descriptions.
+**Status:** Rating loader, popularity baseline, time-based validation scoring and a user-neighbour recommender are implemented. Analysis uses MovieLens 32M (10,000-user sample for development); see [results](docs/EVALUATION.md). The test window is unscored. A local three-screen app is included. No embeddings or LLM layer yet. Data, file and catalogue notes below that mention the v3 database describe the earlier small kit, which holds the film descriptions.
 
 ## User problem
 Help a viewer discover films suited to their history, current intent and preferences.
@@ -40,6 +40,18 @@ When does personalisation materially improve rankings compared with popularity, 
 - `tests/`: unit tests
 - `scripts/`: build the 32M database and the 10k-user sample
 - `data/local/`: private data, ignored by git
+
+## Run the app
+
+Needs the 10,000-user sample (see below). Runs on this computer only.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/streamlit run app.py
+```
+
+Three screens: highest rated, most liked, and recommendations from your own picks.
 
 ## Getting started
 

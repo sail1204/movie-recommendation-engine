@@ -29,13 +29,18 @@ def similarity(mine: set, theirs: set) -> float:
     return len(mine & theirs) / either if either else 0.0
 
 
-def recommend(user, liked: dict, seen: set, popular: list, k: int) -> list:
-    """Top films for one user. Gaps are filled from the popular list."""
+def closest(user, liked: dict, k: int) -> list:
+    """The k most similar people as (similarity, user), ignoring those with none."""
     mine = liked[user]
     others = ((similarity(mine, theirs), other)
               for other, theirs in liked.items() if other != user)
+    return nlargest(k, (pair for pair in others if pair[0] > 0))
+
+
+def recommend(user, liked: dict, seen: set, popular: list, k: int) -> list:
+    """Top films for one user. Gaps are filled from the popular list."""
     scores = Counter()
-    for weight, other in nlargest(k, (pair for pair in others if pair[0] > 0)):
+    for weight, other in closest(user, liked, k):
         for film in liked[other] - seen:
             scores[film] += weight
     best = sorted(scores, key=lambda film: (-scores[film], film))[:TOP]
