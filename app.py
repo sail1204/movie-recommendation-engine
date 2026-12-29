@@ -1,4 +1,4 @@
-"""Local movie recommender in three screens: welcome, popular and for you.
+"""Local movie recommender in four screens: welcome, popular, for you and describe it.
 
     .venv/bin/streamlit run app.py
 """
@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from html import escape
 from itertools import islice
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -23,7 +24,9 @@ PER_ROW = 5
 STARTERS = 15
 NEIGHBOURS = 50  # The best of the values tested: see docs/EVALUATION.md.
 MIN_RATINGS = 100  # Stops one 5-star rating topping the highest rated list.
-SCREENS = ["Welcome", "Popular", "For you"]
+SCREENS = ["Welcome", "Popular", "For you", "Describe it"]
+SEARCH_MODELS = {"minilm": "MiniLM", "bge": "bge-small"}
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 COLOURS = {  # Poster stand-ins, coloured by a film's first listed genre.
     "Action": "#8E2C2C", "Adventure": "#1F6F5C", "Animation": "#6B3FA0",
     "Children": "#B0662B", "Comedy": "#9C7A12", "Crime": "#37474F",
@@ -179,6 +182,56 @@ def for_you() -> None:
     grid(recommend(YOU, everyone, picks, popular, NEIGHBOURS), mine)
 
 
+@st.cache_resource(show_spinner="Loading the search models...")
+def load_search():
+    """Imported here so the other screens work without the search library."""
+    import numpy as np
+    from sentence_transformers import SentenceTransformer
+    from recommender import search
+
+    engines = {}
+    for name, (model_name, prefix) in search.MODELS.items():
+        stored = np.load(search.vectors_file(name))
+        engines[name] = (SentenceTransformer(model_name, local_files_only=True), prefix,
+                         stored["vectors"], stored["ids"])
+    source = (search.DATA / "descriptions.sqlite").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source, uri=True)) as db:
+        stories = {film: (text, page) for film, text, page in db.execute(
+            "SELECT movie_id, text, source_page FROM descriptions")}
+    return search.nearest, engines, stories
+
+
+def describe_it() -> None:
+    context("Describe it: search by meaning",
+            "Films whose story is closest to what you type. It works even for films "
+            "that hardly anyone has rated.",
+            "Your words and each film's description are turned into numbers (embeddings), "
+            "and the closest ones are shown. Two models answer, so you can compare them.",
+            "Try a search where you know which film should come up, and see which model finds it.")
+    query = st.text_input("What are you in the mood for?",
+                          placeholder="a space story about a father and daughter")
+    if not query.strip():
+        return
+    try:
+        nearest, engines, stories = load_search()
+    except (ImportError, OSError):
+        st.error("Search is not set up. Install the requirements and run scripts.embed.")
+        return
+    for column, (name, heading) in zip(st.columns(2, gap="medium"), SEARCH_MODELS.items()):
+        model, prefix, vectors, ids = engines[name]
+        wanted = model.encode(prefix + query, normalize_embeddings=True)
+        column.subheader(heading)
+        for film, _ in nearest(wanted, vectors, ids):
+            text, page = stories[film]
+            with column.container(border=True):
+                title, year, genres = films[film]
+                st.markdown(f"**{title}** ({year})")
+                st.caption(" · ".join(genres[:3]))
+                st.text(text[:180].rsplit(" ", 1)[0] + "…")
+                st.caption(f"[Source]({page})")
+    st.caption("Films released after 2018 have no description yet, so they cannot appear.")
+
+
 def move(by: int) -> None:
     st.session_state.screen += by
 
@@ -202,4 +255,4 @@ middle.progress((screen + 1) / len(SCREENS),
 if screen < len(SCREENS) - 1:
     forward.button("Next →", on_click=move, args=(1,), type="primary", width="stretch")
 
-(welcome, popular_screen, for_you)[screen]()
+(welcome, popular_screen, for_you, describe_it)[screen]()

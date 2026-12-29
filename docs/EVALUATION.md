@@ -61,3 +61,11 @@ Files moved into folders on 2026-12-28. Commands recorded in earlier entries as 
 | Neighbours, k=500 | 133 (42.2%) |
 
 Only hit rate and three values of k were measured. No uncertainty estimate, full-data run or test-window score yet.
+
+## Description coverage on MovieLens 32M (2026-12-29)
+
+`python3 scripts/add_descriptions.py` copied 9,234 of 9,494 described films from the older database, requiring the MovieLens ID and IMDb number to agree. Coverage in the 10k sample: 8,999 of 30,839 rated films (29%), 94% of ratings, and 3,959 of 4,184 films with 20 or more likes (95%). Among those liked films by release year: up to 2009, 99%; 2010–2018, 90%; 2019–2023, 0 of 99. Source pages are kept with each text; Wikipedia-derived text carries attribution and share-alike terms.
+
+## Embeddings, first look (2026-12-29)
+
+`python -m scripts.embed` (sentence-transformers 6.3.0) embedded 9,234 described films from title, genres and description. Longer than the model limit and cut short: all-MiniLM-L6-v2 (256 tokens) 76%, bge-small-en-v1.5 (512 tokens) 60%. One informal query, "a space story about a father and daughter": bge placed Interstellar fifth; MiniLM's top five leaned to father and daughter comedies. One query is not an evaluation.
