@@ -5,8 +5,8 @@
 - [x] Popularity baseline with a time-based split and a leakage comparison
 - [x] MovieLens 32M build and a 10,000-user sample
 - [x] User-neighbour collaborative filtering, compared with popularity
-- [x] Keyword matching and semantic search
-- [x] Local app with four tabs
+- [x] Keyword matching and semantic search, with and without chunking
+- [x] Local app, now with six tabs
 
 ## Next
 - [x] First test set of 20 searches comparing keyword and semantic search

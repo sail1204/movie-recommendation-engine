@@ -8,6 +8,7 @@
 | `movielens_sample_10k.sqlite` | 10,000 users drawn at random (seed 42) with all their ratings | `scripts/sample_32m.py` |
 | `descriptions.sqlite` | Descriptions for about 9,200 films, matched on MovieLens ID and IMDb number | `scripts/add_descriptions.py` |
 | `embeddings_*.npz` | One embedding per described film | `scripts/embed.py` |
+| `chunks_*.npz` | One embedding per passage, at three chunk sizes | `scripts/embed_chunks.py` |
 | `movie_recommendation_v3.sqlite` | Older database, used only as the source of descriptions | Not rebuildable from this repository |
 
 Ratings are 0.5 to 5 stars with a time in Unix seconds, one per user and film.
