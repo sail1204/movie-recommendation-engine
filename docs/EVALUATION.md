@@ -112,3 +112,15 @@ Reciprocal rank fusion (k = 60, the usual default, not tuned) of keyword matchin
 | 200-word chunks | 0.24 | 3 | 9 | 14.5 |
 
 The best result so far on all four measures. Some films do worse than in their better list, for example The Lion King (65th with 300-word chunks, 352nd hybrid). The chunk size was chosen on these same searches, so expect a smaller gain on new ones.
+
+## Memory, for hosting (2026-12-30)
+
+Peak memory of the app on a Mac after opening every tab, measured with Streamlit's test runner. Search scores were unchanged.
+
+| Setup | Peak |
+|---|---:|
+| Before: PyTorch, both models, word sets per film | 1,235 MB |
+| `LIGHT=1`: ONNX Runtime, bge and 200-word chunks only | 1,077 MB |
+| Plus a word-to-films index for keyword search and one copy of the descriptions | 836 MB |
+
+The model itself is still about 300 MB. A compressed (int8) model is untried and would need the scores checked again. Linux may differ.

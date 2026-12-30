@@ -8,7 +8,6 @@ from pathlib import Path
 import sqlite3
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 DATA = Path(__file__).resolve().parents[1] / "data/local"
 MODELS = {  # short name: (model, text the model expects before a search)
@@ -33,6 +32,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("query")
     args = parser.parse_args()
+    from sentence_transformers import SentenceTransformer
+
     db = sqlite3.connect((DATA / "movielens_32m.sqlite").as_uri() + "?mode=ro", uri=True)
     for name, (model_name, prefix) in MODELS.items():
         stored = np.load(vectors_file(name))

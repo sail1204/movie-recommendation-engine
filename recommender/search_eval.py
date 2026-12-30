@@ -70,13 +70,13 @@ def main() -> None:
         popularity = Counter(dict(db.execute(
             "SELECT movie_id, count(*) FROM ratings WHERE rating >= ? GROUP BY movie_id",
             (LIKED,))))
-    texts = keywords.film_texts(data)
+    index, texts = keywords.film_index(data)
     cases = read_queries()
     for _, title in cases:
         if ids.get(title) not in texts:
             raise SystemExit(f"No described film called {title!r}")
 
-    systems = {"keyword": lambda q: keywords.search(q, texts, popularity, len(texts))}
+    systems = {"keyword": lambda q: keywords.search(q, index, popularity, None)}
     for name, (model_name, prefix) in search.MODELS.items():
         stored = np.load(search.vectors_file(name))
         model = SentenceTransformer(model_name, local_files_only=True)

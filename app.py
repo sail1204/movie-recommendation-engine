@@ -18,6 +18,20 @@ from recommender import hybrid, keywords, search_eval
 from recommender.neighbours import closest, recommend
 from recommender.popularity import LIKED
 
+# LIGHT=1 is for the hosted demo: one model and one chunk size, so it needs less memory.
+LIGHT = os.environ.get("LIGHT") == "1"
+# Measured with every model, on the 24 searches: see docs/EVALUATION.md.
+RECORDED = """
+| Method | MRR | In the top 5 |
+|---|---|---|
+| Hybrid | 0.41 | 13 of 24 |
+| Keyword matching | 0.31 | 9 of 24 |
+| Chunks, 200 words | 0.24 | 9 of 24 |
+| MiniLM, one embedding per film | 0.24 | 7 of 24 |
+| Chunks, 300 words | 0.20 | 10 of 24 |
+| bge, one embedding per film | 0.19 | 7 of 24 |
+| Chunks, 100 words | 0.15 | 7 of 24 |
+"""
 DATA = Path(__file__).resolve().parent / "data/local"
 DATABASE = DATA / "movielens_sample_10k.sqlite"
 PICKS = 5
@@ -227,20 +241,26 @@ def load_texts():
     with closing(sqlite3.connect(source, uri=True)) as db:
         stories = {film: (text, page) for film, text, page in db.execute(
             "SELECT movie_id, text, source_page FROM descriptions")}
-    bags = keywords.film_texts(DATA)
-    return stories, bags
+    index, described = keywords.film_index(DATA)
+    return stories, index, described
 
 
 @st.cache_resource(show_spinner="Loading the search model...")
 def load_model(name: str = MODEL):
-    """Imported here so the other tabs work without the search library."""
+    """Imported here so the other tabs work without the search libraries."""
     import numpy as np
-    from sentence_transformers import SentenceTransformer
     from recommender import search
 
     model_name, prefix = search.MODELS[name]
     stored = np.load(search.vectors_file(name))
-    model = SentenceTransformer(model_name, local_files_only=True)
+    if name == MODEL:
+        from recommender.encoder import Encoder
+
+        model = Encoder(local_files_only=not LIGHT)  # a new server has to download it
+    else:  # the second model is only compared on your own computer
+        from sentence_transformers import SentenceTransformer
+
+        model = SentenceTransformer(model_name, local_files_only=True)
     return search.nearest, model, prefix, stored["vectors"], stored["ids"]
 
 
@@ -267,9 +287,8 @@ HYBRID_CHUNK = 200  # The best chunk size in the test: see docs/EVALUATION.md.
 
 def ranking(method: str, query: str) -> list:
     """Every film the method can return, best first."""
-    _, bags = load_texts()
     if method == "keyword":
-        return keywords.search(query, bags, counts, len(bags))
+        return keywords.search(query, load_texts()[1], counts, None)
     if method == "hybrid":
         return hybrid.fuse(ranking("keyword", query), ranking(f"chunk{HYBRID_CHUNK}", query))
     if method.startswith("chunk"):
@@ -293,10 +312,10 @@ def rank_for(method: str, query: str, film: int) -> int | None:
 @st.cache_data(show_spinner=False)
 def described_titles() -> dict:
     """Database title to film ID, for films that can be searched."""
-    _, bags = load_texts()
+    described = load_texts()[2]
     with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
         return {title: film for film, title in db.execute(
-            "SELECT movie_id, title FROM movies ORDER BY title") if film in bags}
+            "SELECT movie_id, title FROM movies ORDER BY title") if film in described}
 
 
 COMPARING = {
@@ -309,6 +328,22 @@ COMPARING = {
     "hybrid": "**Here:** the combined list beside its two ingredients. Combining is only "
               "worth it if it beats both.",
 }
+
+
+def add_form(key: str, titles: dict) -> None:
+    with st.form(f"add-{key}", clear_on_submit=False):
+        st.markdown("**Add your own search.** Describe a film as you would to a friend "
+                    "who has forgotten its name. Films after 2018 are not available.")
+        query = st.text_input("Describe the film, without words from its title",
+                              key=f"new-query-{key}")
+        title = st.selectbox("Which film do you mean?", list(titles), index=None,
+                             key=f"new-film-{key}", placeholder="Type a title")
+        if st.form_submit_button("Add", type="primary"):
+            problem = "Choose the film." if title is None else search_eval.add_query(query, title)
+            if problem:
+                st.warning(problem)
+            else:
+                st.success("Added. It is scored below.")
 
 
 def evaluations(key: str, methods: dict) -> None:
@@ -340,19 +375,13 @@ def evaluations(key: str, methods: dict) -> None:
             "- **Who writes matters.** Searches written in your own words are a fairer test "
             "than tidy ones.")
     titles = described_titles()
-    with st.form(f"add-{key}", clear_on_submit=False):
-        st.markdown("**Add your own search.** Describe a film as you would to a friend "
-                    "who has forgotten its name. Films after 2018 are not available.")
-        query = st.text_input("Describe the film, without words from its title",
-                              key=f"new-query-{key}")
-        title = st.selectbox("Which film do you mean?", list(titles), index=None,
-                             key=f"new-film-{key}", placeholder="Type a title")
-        if st.form_submit_button("Add", type="primary"):
-            problem = "Choose the film." if title is None else search_eval.add_query(query, title)
-            if problem:
-                st.warning(problem)
-            else:
-                st.success("Added. It is scored below.")
+    if LIGHT:
+        methods = {name: shown for name, shown in methods.items()
+                   if name not in ("minilm", "chunk100", "chunk300")}
+        with st.expander("Scores for every method, as measured on 24 searches"):
+            st.markdown(RECORDED)
+    else:
+        add_form(key, titles)
 
     cases = search_eval.read_queries()
     unknown = [title for _, title in cases if title not in titles]
@@ -397,11 +426,11 @@ def keyword_search() -> None:
     query = ask()
     if query:
         try:
-            stories, bags = load_texts()
+            stories, index, _ = load_texts()
         except sqlite3.Error:
             st.error("Descriptions not found. Run scripts/add_descriptions.py.")
             return
-        found = keywords.search(query, bags, counts)
+        found = keywords.search(query, index, counts)
         if not found:
             st.info("No film contains any of those words.")
         for place, (film, matched) in enumerate(found, 1):
@@ -478,7 +507,7 @@ def semantic_search() -> None:
     query = ask()
     if query:
         try:
-            stories, _ = load_texts()
+            stories, _, _ = load_texts()
             nearest, model, prefix, vectors, ids = load_model()
         except (ImportError, OSError, sqlite3.Error):
             st.error("Search is not set up. Install the requirements and run scripts.embed.")
@@ -510,30 +539,22 @@ def load_chunks(size: int):
     return stored["ids"], stored["parts"], stored["vectors"]
 
 
-@st.cache_resource(show_spinner=False)
-def raw_descriptions() -> dict:
-    """Film ID to (database title, description)."""
-    from recommender import chunks
-
-    return {film: (title, text) for film, title, _, text in chunks.film_descriptions(DATA)}
-
-
 def chunk_search() -> None:
     from recommender import chunks
 
     st.markdown("Describe a film. Each description is cut into passages, and you get the "
                 "films with the **closest passage**.")
-    size = st.select_slider("Words in a chunk", list(chunks.SIZES), key="size")
+    size = 200 if LIGHT else st.select_slider("Words in a chunk", list(chunks.SIZES), key="size")
     query = ask()
     if query:
-        stories, _ = load_texts()
+        stories, _, _ = load_texts()
         _, model, prefix, _, _ = load_model(chunks.MODEL)
         ids, parts, vectors = load_chunks(size)
         wanted = model.encode(prefix + query, normalize_embeddings=True)
         for place, (film, row) in enumerate(
                 chunks.best_per_film(wanted, vectors, ids, top=5), 1):
             title, year, genres = films[film]
-            pieces = chunks.split(raw_descriptions()[film][1], size, chunks.SIZES[size])
+            pieces = chunks.split(load_texts()[0][film][0], size, chunks.SIZES[size])
             with st.container(border=True):
                 st.markdown(f"**{place}. {title}** ({year})")
                 st.caption(" · ".join(genres[:3]))
@@ -565,16 +586,16 @@ def see_chunks() -> None:
     titles = described_titles()
     title = st.selectbox("Film", list(titles), index=None, placeholder="Type a title",
                          key="chunk-film")
-    size = st.select_slider("Words in a chunk", list(chunks.SIZES), key="see-size")
+    size = 200 if LIGHT else st.select_slider("Words in a chunk", list(chunks.SIZES), key="see-size")
     if title is None:
         return
-    text = raw_descriptions()[titles[title]][1]
+    text = load_texts()[0][titles[title]][0]
     pieces = chunks.split(text, size, chunks.SIZES[size])
     st.markdown(f"**{len(text.split()):,} words** become **{len(pieces)} chunks**, "
                 f"each sharing {chunks.SIZES[size]} words with the next.")
     _, model, _, _, _ = load_model(chunks.MODEL)
     whole = f"{title}. {text}"
-    read = len(model.tokenizer(whole)["input_ids"])
+    read = model.count_tokens(whole)
     if read > model.max_seq_length:
         st.warning(f"Without chunking this is about {read:,} tokens. The model reads "
                    f"{model.max_seq_length}, so about {1 - model.max_seq_length / read:.0%} "
@@ -607,7 +628,7 @@ def hybrid_search() -> None:
                 "and the two lists are combined.")
     query = ask()
     if query:
-        stories, _ = load_texts()
+        stories, _, _ = load_texts()
         by_words = ranking("keyword", query)
         by_meaning = ranking(f"chunk{HYBRID_CHUNK}", query)
         calculation = ["| Film | By words | By meaning | Sum | Score |", "|---|---|---|---|---|"]

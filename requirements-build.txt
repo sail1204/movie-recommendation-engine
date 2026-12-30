@@ -1,0 +1,3 @@
+# To make the embeddings and run the evaluation: adds PyTorch.
+-r requirements.txt
+sentence-transformers==6.3.0

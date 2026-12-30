@@ -63,7 +63,7 @@ The test window has not been scored. Details and limits: [docs/EVALUATION.md](do
 | Vector search | NumPy, comparing every vector |
 | Tests | unittest |
 
-Versions are pinned in [requirements.txt](requirements.txt).
+Versions are pinned in [requirements.txt](requirements.txt), which runs the app, and [requirements-build.txt](requirements-build.txt), which also makes the embeddings. The app runs bge-small with ONNX Runtime to save memory.
 
 ## How search works
 
@@ -91,7 +91,7 @@ Download MovieLens 32M, check its licence, and unzip it into `data/local/ml-32m/
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements-build.txt
 python3 scripts/build_32m.py
 python3 scripts/sample_32m.py
 .venv/bin/streamlit run app.py
