@@ -1,80 +1,65 @@
 # Movie Recommendation Engine
 
-**Status:** Rating loader, popularity baseline, time-based validation scoring and a user-neighbour recommender are implemented. Analysis uses MovieLens 32M (10,000-user sample for development); see [results](docs/EVALUATION.md). The test window is unscored. A local app with four tabs is included. Search by description has keyword matching and semantic search (local embeddings). No LLM layer yet. Data, file and catalogue notes below that mention the v3 database describe the earlier small kit, which holds the film descriptions.
+Helps someone find a film they will enjoy, whether or not they know what they want. It runs on your own computer and uses MovieLens 32M.
 
-## User problem
-Help a viewer discover films suited to their history, current intent and preferences.
+## What works today
 
-## What you learn
-Popularity; content similarity; collaborative filtering; regularisation; matrix factorisation; dense embeddings; hybrid ranking; cold start; diversity; exploration/exploitation; time-aware evaluation.
+| App tab | What it does |
+|---|---|
+| Context | The problem, the data and what each tab shows |
+| Collaborative filtering | Recommendations from films you pick, with a K selector and the calculation |
+| Keyword matching | Finds films whose text contains your words |
+| Semantic search | Finds films closest in meaning, using local embeddings (bge-small) |
 
-## Proposed architecture
-MovieLens events + licensed plot metadata → validation and temporal split → candidate generation → baseline / CF / semantic scoring → hybrid ranker → optional LLM intent parsing → explanations and UI.
+Not built yet: matrix factorisation, a hybrid ranker and an LLM layer.
 
-## Proposed stack
-Python, NumPy, SciPy, scikit-learn, SQLite, Sentence Transformers, FAISS; optional LLM API for intent; FastAPI and React or Streamlit. Keep the minimal baseline dependency-light before adding this full stack. Pin versions in a lockfile when implemented.
+## Results so far
 
-## Data and access
-Private local database is included at `data/local/movie_recommendation_v3.sqlite`; original provenance and build scripts are beside it. Use read-only SQLite, historical timestamps and independent synthetic fixtures. 9,742 films, 610 users, 100,836 ratings, and 97.5% plot/overview coverage. Real data is not permitted in public repo by default; source-specific terms must be checked before a public demo.
+Validation window only; the test window has not been scored. Details and limits are in [docs/EVALUATION.md](docs/EVALUATION.md).
 
-## Interactive learning labs
-• Popularity vs user-neighbour similarity vs item-neighbour similarity.
-• Matrix factorisation: change latent dimension and regularisation; report held-out ranking quality.
-• Semantic search: compare keywords and embedding neighbours; inspect cosine similarity.
-• Hybrid ranker: vary weights and diversity; expose cold-start and missing text.
-• Leakage switch: compare train-only popularity with a deliberately contaminated ranking while target user's held-out label remains hidden.
-• Exploration bandit on simulated feedback only.
+| Comparison | Users with at least one hit in the top 10 |
+|---|---|
+| Popularity, all 32M, 22,611 users | 72.5% |
+| Popularity, 315 returning users in the 10k-user sample | 32.7% |
+| 50 nearest neighbours, same 315 users | 47.9% |
 
-## Evaluation
-NDCG@10, Recall@10, catalogue coverage, diversity, p95 latency; report eligible users, positives, excluded cold items, and text availability on the identical evaluation cohort. Do not infer preferences from absent ratings or claim live engagement lift.
+On a first test of 20 searches, keyword matching put the right film in the top 5 nine times and each embedding model seven times. The test is too small to call a winner.
 
-## Failure handling
-No ratings or sparse history → popularity/content fallback; missing plot → metadata fallback; failed LLM intent parsing → explicit filters; report each fallback separately.
+## Run it
 
-## Product decision
-When does personalisation materially improve rankings compared with popularity, and at what cost? Keep classical ranking central.
-
-## Layout
-
-- `recommender/`: rating loader, popularity ranking and scoring
-- `tests/`: unit tests
-- `scripts/`: build the 32M database and the 10k-user sample
-- `data/local/`: private data, ignored by git
-
-## Run the app
-
-Needs the 10,000-user sample (see below). Runs on this computer only.
+Python 3.12. The data is not included: download MovieLens 32M from GroupLens, check its licence, and unzip into `data/local/ml-32m/`.
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+python3 scripts/build_32m.py
+python3 scripts/sample_32m.py
 .venv/bin/streamlit run app.py
 ```
 
-Four tabs: context, collaborative filtering from your own picks, keyword matching, and semantic search. For the two search tabs, also run `python3 scripts/add_descriptions.py` (needs the private older database) and `.venv/bin/python -m scripts.embed`. Download all-MiniLM-L6-v2 and bge-small-en-v1.5 from Hugging Face once first; the scripts only read the local cache.
-
-## Getting started
-
-Download MovieLens 32M from GroupLens (check its licence), unzip into `data/local/ml-32m/`, then:
+The two search tabs also need film descriptions. `scripts/add_descriptions.py` copies them from a private database that is not part of this repository, so those tabs do not work from a fresh copy. With that database in place:
 
 ```sh
-python3 scripts/build_32m.py
-python3 scripts/sample_32m.py
+python3 scripts/add_descriptions.py
+.venv/bin/python -m scripts.embed
+```
+
+Download all-MiniLM-L6-v2 and bge-small-en-v1.5 from Hugging Face once first; the code only reads the local cache.
+
+## Evaluate and test
+
+```sh
 python3 -m recommender.evaluate --db data/local/movielens_sample_10k.sqlite
 python3 -m recommender.neighbours --k 50
+.venv/bin/python -m unittest -v
 ```
 
-From this project directory, run with Python 3.12 and its standard library.
+## Layout
 
-```sh
-python3 -m recommender.ratings
-python3 -m unittest -v
-```
-
-The default command loads nine synthetic rating events. To check the optional private data path, run `python3 -m recommender.ratings --db data/local/movie_recommendation_v3.sqlite`. Both sources supply the same typed rating events for the upcoming temporal evaluation.
-
-## Portfolio-ready definition
-- A working product on synthetic or otherwise approved data; visible concept labs with controls.
-- Baseline-vs-alternative evaluation with measured results and limits.
-- README, architecture, tests, reproducible run workflow, data/model provenance and a product decision record.
-- Public repository content reviewed before release; no secrets, protected datasets or confidential work.
+- `app.py`: the app
+- `recommender/`: popularity, neighbours, keyword and semantic search, scoring
+- `scripts/`: build the database, sample it, add descriptions, embed them
+- `tests/`: unit tests
+- `evals/`: searches with known answers
+- `docs/`: results, product decisions, data rules
+- `data/local/`: private data, ignored by git

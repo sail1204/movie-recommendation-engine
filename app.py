@@ -7,7 +7,6 @@ keyword matching and semantic search.
 from collections import Counter, defaultdict
 from contextlib import closing
 from html import escape
-from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -225,9 +224,7 @@ def load_texts():
     with closing(sqlite3.connect(source, uri=True)) as db:
         stories = {film: (text, page) for film, text, page in db.execute(
             "SELECT movie_id, text, source_page FROM descriptions")}
-    # Both searches read the title, genres and description of the same films.
-    bags = {film: keywords.words(" ".join([films[film][0], *films[film][2], text]))
-            for film, (text, _) in stories.items() if film in films}
+    bags = keywords.film_texts(DATA)
     return stories, bags
 
 

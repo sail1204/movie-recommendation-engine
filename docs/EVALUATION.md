@@ -10,32 +10,9 @@ Use a frozen test fixture or explicit held-out split. Include run date, version/
 Start with a deterministic baseline. Only add more complexity after measuring the baseline and documenting why the comparison matters.
 
 ## Results
-Issue 01 input verification used Python 3.12.6 and SQLite 3.45.3 with no third-party dependencies.
-
-- `python3 -m unittest -v` passed all seven tests.
-- `python3 ratings.py` loaded nine events from synthetic fixture v1.
-- `python3 ratings.py --db data/local/movie_recommendation_v3.sqlite` loaded 100,836 rating events from the private v3 database.
-
-The fixture is fixed and uses no random seed. The synthetic cutoff of 10 is reserved for the ranking experiment. This run checked ingestion only. Real-data cutoffs, ranking metrics, latency and cost have yet to be measured.
-
-## Popularity baseline, validation window (2026-12-28)
-
-Command: `python3 -m recommender.evaluate` (Python 3.12.6, private v3 database, no seed, no commit yet). Cutoffs are the 80th and 90th percentile rating timestamps: validation runs from 2016-03-22T08:26:11Z to 2017-06-21T07:17:30Z, end excluded. The test window from that date on has not been scored.
-
-A like is a rating of 4 or more. Candidates are films rated before the validation start, minus those the user had already rated. The ranking is frozen at that date.
-
-| Measure | Train-only | Leaky |
-|---|---:|---:|
-| Users with at least one hit in top 10 (of 62) | 42 | 43 |
-| Recall@10 | 0.064 | 0.071 |
-| NDCG@10 | 0.309 | 0.318 |
-| Distinct films shown (of 7,867) | 60 | 61 |
-
-62 eligible users, 41 of them with no earlier ratings; 4,810 liked films; 388 likes excluded because the film was new. Users with no liked candidate are not scored. Latency and cost not measured. This is a small cohort, with no uncertainty estimate.
-
 ## MovieLens 32M and 10k-user sample (2026-12-28)
 
-From this date analysis uses MovieLens 32M; the results above are from the older small database. Development uses 10,000 users drawn at random (seed 42) with all their ratings: 1,551,914 ratings, 30,839 films. Build with `python3 scripts/build_32m.py`, then `python3 scripts/sample_32m.py`. Score with `python3 -m recommender.evaluate` (full) or `python3 -m recommender.evaluate --db data/local/movielens_sample_10k.sqlite`. Same rules and popularity model as above; no commit yet. Each dataset has its own 80/90 percentile cutoffs, so windows differ slightly. Test windows not scored.
+Development uses 10,000 users drawn at random (seed 42) with all their ratings: 1,551,914 ratings, 30,839 films. Build with `python3 scripts/build_32m.py`, then `python3 scripts/sample_32m.py`. Score with `python3 -m recommender.evaluate` (full) or `python3 -m recommender.evaluate --db data/local/movielens_sample_10k.sqlite`. Cutoffs are the 80th and 90th percentile rating timestamps. A like is a rating of 4 or more; candidates are films rated before the window, minus those the user had rated. Each dataset has its own 80/90 percentile cutoffs, so windows differ slightly. Test windows not scored.
 
 | Train-only popularity, validation | Full 32M | 10k sample |
 |---|---:|---:|
@@ -69,3 +46,19 @@ Only hit rate and three values of k were measured. No uncertainty estimate, full
 ## Embeddings, first look (2026-12-29)
 
 `python -m scripts.embed` (sentence-transformers 6.3.0) embedded 9,234 described films from title, genres and description. Longer than the model limit and cut short: all-MiniLM-L6-v2 (256 tokens) 76%, bge-small-en-v1.5 (512 tokens) 60%. One informal query, "a space story about a father and daughter": bge placed Interstellar fifth; MiniLM's top five leaned to father and daughter comedies. One query is not an evaluation.
+
+## Search: keyword against embeddings, first test (2026-12-30)
+
+`.venv/bin/python -m recommender.search_eval` on 20 searches in `evals/search_queries.csv`, each with one right film, over 9,234 described films. No search uses a word from its title. All three methods read the same title, genres and description.
+
+| Method | Right film first | Right film in top 5 | Median rank |
+|---|---:|---:|---:|
+| Keyword matching | 5 | 9 | 17.5 |
+| all-MiniLM-L6-v2 | 4 | 7 | 15.5 |
+| bge-small-en-v1.5 (used in the app) | 3 | 7 | 29 |
+
+The right film was in the top 5 of keyword matching or bge for 12 of 20. That counts two lists of five, so it is an upper limit for a hybrid, not a hybrid result.
+
+Limits: the searches were written by the AI assistant, not by users; 20 is too few to separate 9 from 7; only one film counts as right; words shared with descriptions were not controlled, which can favour keyword matching.
+
+Four searches were reworded after an early run because they used a title word. Scores moved a lot: with "young lion", bge ranked The Lion King first; with "young big cat", 110th. Results depend heavily on wording.

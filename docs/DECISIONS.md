@@ -1,11 +1,5 @@
 # Product and architecture decision log
 
-## 2026-12-28 · Use one rating event contract for both sources
-
-The default source is a fixed synthetic timeline, so anyone can run the project without the private database. The optional SQLite adapter opens the source read-only and selects explicit events in timestamp order. Using the catalogue view would expose all-time aggregates that could leak future information into a historical evaluation.
-
-Both paths return the same typed events. The adapter loads the events into memory for simplicity. Revisit streaming if a larger dataset makes memory or startup time a constraint. See [input verification](EVALUATION.md#results) for the measured counts.
-
 ## 2026-12-28 · Onboard new users with 5 picks, then personalise as they go
 
 - Problem: new users have no history, so neighbours cannot help them.

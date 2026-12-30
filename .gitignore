@@ -1,31 +1,9 @@
-# Secrets, source data and outputs do not belong in public Git.
+# Secrets, private data and caches do not belong in Git.
 .env
 .env.*
-!.env.example
 .venv/
 __pycache__/
-*.py[cod]
-.pytest_cache/
 .DS_Store
-node_modules/
-dist/
-build/
-data/local/
-data/raw/
-artifacts/
-checkpoints/
-models/downloaded/
+data/
 *.sqlite
-*.sqlite-*
-*.db
-*.parquet
-*.pkl
-*.npy
 *.npz
-*.pt
-*.pth
-*.safetensors
-*.zip
-*.tar.gz
-*.pem
-*.key
