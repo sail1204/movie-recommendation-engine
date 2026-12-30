@@ -22,7 +22,7 @@ A runnable feature, deterministic tests on synthetic data, a comparison with a s
 ## Project-specific scope: Movie Recommendation Engine
 Help a viewer discover films suited to their history, current intent and preferences.
 
-**Built:** popularity baseline with time-based scoring, user-neighbour collaborative filtering, keyword matching, semantic search with local embeddings (whole descriptions and chunks), hybrid search, a test set of searches and a local six-tab app. `BACKLOG.md` lists what comes next; results are in `docs/EVALUATION.md`.
+**Built:** popularity baseline with time-based scoring, user-neighbour collaborative filtering, keyword matching, semantic search with local embeddings (whole descriptions and chunks), hybrid search, a test set of searches and a local app with tabs down the side. `BACKLOG.md` lists what comes next; results are in `docs/EVALUATION.md`.
 
 **Data:** MovieLens 32M, with a 10,000-user sample (seed 42) for development and the app. Film descriptions cover about 9,200 films and none released after 2018. They come from `data/local/movie_recommendation_v3.sqlite`, the only source we have: do not delete it. All of `data/local/` is private and ignored by git. Inspect `docs/DATA_CONTRACT.md` and check source terms before any public demo; the MovieLens licence limits commercial use.
 

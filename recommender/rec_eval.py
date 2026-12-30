@@ -1,6 +1,6 @@
 """Compare recommenders on returning users in the validation window.
 
-    python3 -m recommender.rec_eval
+    .venv/bin/python -m recommender.rec_eval
 
 Each method gives every user 10 films, using only ratings from before the
 window. The films that user went on to like in the window are the answers.
@@ -57,7 +57,10 @@ def vote(neighbours: list, liked: dict, seen: set, popular: list) -> list:
 
 def evaluate(liked: dict, seen: dict, later: dict, known: set,
              counts: tuple = NEIGHBOUR_COUNTS) -> tuple[int, dict]:
-    """(users scored, {method: scores}). Method 0 is popularity, others are k."""
+    """(users scored, {method: scores}). Method 0 is popularity, "mf" is matrix
+    factorisation and other numbers are k similar people."""
+    from recommender.factorise import Model
+
     likes = Counter(film for films in liked.values() for film in films)
     popular = sorted(known, key=lambda film: (-likes[film], film))
     people = [u for u in later if u in liked and later[u] & known]
@@ -67,6 +70,10 @@ def evaluate(liked: dict, seen: dict, later: dict, known: set,
         nearest = closest(user, liked, max(counts))  # closest first, so slicing is safe
         for k in counts:
             lists[k].append(vote(nearest[:k], liked, seen[user], popular))
+
+    model = Model(liked)
+    lists["mf"] = [[film for film, _ in model.recommend(liked[u], seen[u], TOP)]
+                   for u in people]
 
     results = {}
     for method, shown in lists.items():
@@ -87,7 +94,7 @@ def main() -> None:
         users, results = evaluate(*split(db))
     print(f"returning users scored: {users}")
     for method, scores in results.items():
-        name = "popular" if method == 0 else f"neighbours k={method}"
+        name = {0: "popular", "mf": "factorisation"}.get(method, f"neighbours k={method}")
         print(f"{name:18} hit rate {scores['hit_rate']:.1%}  recall {scores['recall']:.3f}  "
               f"NDCG {scores['ndcg']:.3f}  films shown {scores['films_shown']:,}")
 

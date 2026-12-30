@@ -126,6 +126,23 @@ The best result so far on all four measures. Some films do worse than in their b
 
 50 is best of these on hit rate, recall and NDCG. Fewer neighbours show more variety; popularity shows the least. No uncertainty estimate; test window unscored.
 
+## Matrix factorisation (2026-12-30)
+
+Implicit alternating least squares on likes, 10 rounds, seed 42, same 315 users. Eight settings were tried on this window:
+
+| Numbers | Penalty | Like weight | Hit rate | Recall@10 | NDCG@10 | Films shown |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 10 | 10 | 46.7% | 0.056 | 0.135 | 638 |
+| **32** | **10** | **10** | **54.6%** | **0.070** | **0.145** | **759** |
+| 64 | 10 | 10 | 53.0% | 0.069 | 0.144 | 851 |
+| 32 | 100 | 10 | 51.7% | 0.062 | 0.149 | 630 |
+| 32 | 1 | 10 | 53.3% | 0.070 | 0.144 | 772 |
+| 32 | 10 | 1 | 51.4% | 0.062 | 0.147 | 517 |
+| 32 | 10 | 40 | 43.2% | 0.051 | 0.114 | 1,123 |
+| 128 | 50 | 10 | 54.3% | 0.073 | 0.146 | 799 |
+
+The app uses 32, 10, 10. Against 50 similar people (47.9%, 0.059, 0.138, 327) it is ahead on all four. The settings were chosen on the window they are scored on, and three values of k were tried against eight settings here, so the gap is probably flattering. The NDCG gain is small.
+
 ## Memory, for hosting (2026-12-30)
 
 Peak memory of the app on a Mac after opening every tab, measured with Streamlit's test runner. Search scores were unchanged.

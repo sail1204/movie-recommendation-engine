@@ -44,7 +44,8 @@ GROUPS = {  # Side tabs under their headings, in the order shown.
     "": ["Context"],
     "Search": ["Keyword matching", "Semantic search: one embedding per film",
                "Semantic search: chunk embeddings", "Hybrid search"],
-    "Recommendation": ["Collaborative filtering"],
+    "Recommendation": ["Collaborative filtering: similar people",
+                       "Collaborative filtering: matrix factorisation"],
 }
 TABS = [name for names in GROUPS.values() for name in names]
 MODEL = "bge"
@@ -176,7 +177,8 @@ def context_tab() -> None:
         "| Semantic search: chunk embeddings | A description | The closest passage in each film |\n"
         "| Hybrid search | A description | Words and meaning combined |\n"
         "| **Recommendation** | | |\n"
-        "| Collaborative filtering | 5 films you like | Films that similar people liked |")
+        "| Collaborative filtering: similar people | 5 films you like | Films that similar people liked |\n"
+        "| Collaborative filtering: matrix factorisation | 5 films you like | Films that fit your learned taste |")
 
 
 def calculation(picks: set, matches: list, films_shown: list) -> None:
@@ -203,6 +205,74 @@ def calculation(picks: set, matches: list, films_shown: list) -> None:
     st.caption("A film liked by fewer people can rank higher if they are closer to you.")
 
 
+def picker() -> None:
+    st.markdown(f"Pick at least {PICKS} films you like to get recommendations.")
+    st.multiselect("Search", [f for f in popular if counts[f] >= 20], key="picks",
+                   format_func=label, label_visibility="collapsed",
+                   placeholder="Type a title, or click films below")
+
+
+def starters() -> None:
+    """Popular films to click, until enough are picked."""
+    picked = len(set(st.session_state.picks))
+    st.progress(picked / PICKS, text=f"{picked} of {PICKS} picked")
+    grid(popular[:STARTERS], starter)
+
+
+@st.cache_resource(show_spinner="Learning from the ratings (a few seconds)...")
+def load_factors():
+    from recommender.factorise import Model
+
+    return Model(liked)
+
+
+def factor_recommend() -> None:
+    from recommender import factorise
+
+    picker()
+    picks = set(st.session_state.picks)
+    if len(picks) < PICKS:
+        starters()
+    else:
+        st.button("Choose again", on_click=lambda: st.session_state.update(picks=[]))
+        found = load_factors().recommend(picks, picks)
+        scores = dict(found)
+        st.subheader("Your recommendations")
+
+        def mine(place, film):
+            card(place, film, f"Match score {scores[film]:.2f}", None)
+
+        grid([film for film, _ in found], mine)
+    st.divider()
+    st.subheader("What is matrix factorisation?")
+    st.markdown(
+        "Picture a huge table with a row for each person and a column for each film, mostly "
+        f"blank. We learn a short list of **{factorise.FACTORS} numbers** for every person "
+        "and every film, so that multiplying the two lists together is high where that "
+        "person liked that film. The same sum then fills in the blanks.")
+    st.code("score = your numbers  x  the film's numbers  (multiplied pair by pair, then added)",
+            language=None)
+    st.markdown(
+        "- **Like embeddings,** but learned from who liked what, not from any text.\n"
+        "- **The numbers have no names.** They may stand for things like tone or era, but "
+        "nothing says which.\n"
+        "- **Versus similar people:** it can connect you to a film even when your closest "
+        "people have not liked it.\n"
+        "- **Your picks** are turned into numbers on the spot; the films' numbers stay as "
+        "learned.\n"
+        "- **Weakness:** it is harder to explain why a film was suggested, and it still "
+        "cannot suggest a film nobody has liked.")
+
+
+def factor_tab() -> None:
+    st.subheader("Collaborative filtering: matrix factorisation")
+    recommend_part, eval_part = st.tabs(["Recommend", "Evaluations"])
+    with recommend_part:
+        factor_recommend()
+    with eval_part:
+        recommender_evaluations()
+
+
 @st.cache_data(show_spinner="Scoring the recommenders on past ratings...")
 def recommender_scores() -> tuple:
     with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
@@ -220,8 +290,8 @@ def recommender_evaluations() -> None:
         "1. **Cut the timeline.** Each method sees only ratings before a date in 2018.\n"
         "2. **Pick the users:** people who had liked films before that date and liked more "
         "after it.\n"
-        "3. **Recommend 10 films** to each, from popular films and from 5, 50 or 500 similar "
-        "people. It uses the same logic as the Recommend tab.\n"
+        "3. **Recommend 10 films** to each: popular films, 5, 50 or 500 similar people, and "
+        "matrix factorisation. It uses the same logic as the Recommend tabs.\n"
         "4. **Compare** each list with what the person went on to like, and average.")
     st.markdown("#### Why it is built this way")
     st.markdown(
@@ -242,7 +312,8 @@ def recommender_evaluations() -> None:
     rows = ["| Method | Hit rate | Recall | NDCG | Different films shown |",
             "|---|---|---|---|---|"]
     for method, scores in results.items():
-        name = "Popular films" if method == 0 else f"{method} similar people"
+        name = {0: "Popular films", "mf": "Matrix factorisation"}.get(
+            method, f"{method} similar people")
         rows.append(f"| {name} | {scores['hit_rate']:.1%} | {scores['recall']:.3f} | "
                     f"**{scores['ndcg']:.3f}** | {scores['films_shown']:,} |")
     st.markdown("\n".join(rows))
@@ -258,7 +329,7 @@ def recommender_evaluations() -> None:
 
 
 def collaborative_tab() -> None:
-    st.subheader("Collaborative filtering")
+    st.subheader("Collaborative filtering: similar people")
     recommend_part, eval_part = st.tabs(["Recommend", "Evaluations"])
     with recommend_part:
         collaborative_recommend()
@@ -267,15 +338,11 @@ def collaborative_tab() -> None:
 
 
 def collaborative_recommend() -> None:
-    st.markdown(f"Pick at least {PICKS} films you like to get recommendations.")
-    st.multiselect("Search", [f for f in popular if counts[f] >= 20], key="picks",
-                   format_func=label, label_visibility="collapsed",
-                   placeholder="Type a title, or click films below")
+    picker()
     k = st.select_slider("K: how many similar people to ask", K_CHOICES, key="k")
     picks = set(st.session_state.picks)
     if len(picks) < PICKS:
-        st.progress(len(picks) / PICKS, text=f"{len(picks)} of {PICKS} picked")
-        grid(popular[:STARTERS], starter)
+        starters()
     else:
         st.button("Choose again", on_click=lambda: st.session_state.update(picks=[]))
         everyone = {**liked, YOU: picks}
@@ -782,4 +849,4 @@ for group, names in GROUPS.items():
                           on_click=st.session_state.update, kwargs={"tab": name},
                           width="stretch")
 dict(zip(TABS, (context_tab, keyword_tab, semantic_tab, chunking_tab, hybrid_tab,
-               collaborative_tab)))[tab]()
+               collaborative_tab, factor_tab)))[tab]()

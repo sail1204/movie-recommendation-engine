@@ -1,3 +1,4 @@
+import importlib.util
 import unittest
 
 from recommender.neighbours import closest, recommend
@@ -17,6 +18,7 @@ class RecEvalTests(unittest.TestCase):
         self.assertEqual(vote(closest("a", LIKED_FILMS, 1), LIKED_FILMS, {1, 2}, popular),
                          recommend("a", LIKED_FILMS, {1, 2}, popular, 1))
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the project environment")
     def test_scores_one_user(self):
         users, results = evaluate(LIKED_FILMS, LIKED_FILMS, {"a": {3}}, {1, 2, 3, 4, 5}, (1,))
         self.assertEqual(users, 1)

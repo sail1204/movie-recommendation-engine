@@ -14,7 +14,7 @@
 - [ ] Based on the results: compare both models, with and without titles
 - [x] Hybrid search: keyword matching and chunk embeddings
 - [ ] Ask about films: a language model answers from the search results (RAG)
-- [ ] Matrix factorisation
+- [x] Matrix factorisation, compared on the recommender scoreboard
 - [ ] Score the test window once choices are frozen
 
 ## Before making it public
