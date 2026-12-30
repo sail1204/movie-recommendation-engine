@@ -1,6 +1,6 @@
 # Movie Recommendation Engine
 
-**Status:** Rating loader, popularity baseline, time-based validation scoring and a user-neighbour recommender are implemented. Analysis uses MovieLens 32M (10,000-user sample for development); see [results](docs/EVALUATION.md). The test window is unscored. A local three-screen app is included. Search by description uses two local embedding models. No LLM layer yet. Data, file and catalogue notes below that mention the v3 database describe the earlier small kit, which holds the film descriptions.
+**Status:** Rating loader, popularity baseline, time-based validation scoring and a user-neighbour recommender are implemented. Analysis uses MovieLens 32M (10,000-user sample for development); see [results](docs/EVALUATION.md). The test window is unscored. A local app with four tabs is included. Search by description has keyword matching and semantic search (local embeddings). No LLM layer yet. Data, file and catalogue notes below that mention the v3 database describe the earlier small kit, which holds the film descriptions.
 
 ## User problem
 Help a viewer discover films suited to their history, current intent and preferences.
@@ -51,7 +51,7 @@ python3 -m venv .venv
 .venv/bin/streamlit run app.py
 ```
 
-Four screens: highest rated, most liked, recommendations from your own picks, and search by description. For the search screen, also run `python3 scripts/add_descriptions.py` (needs the private older database) and `.venv/bin/python -m scripts.embed`. Download all-MiniLM-L6-v2 and bge-small-en-v1.5 from Hugging Face once first; the scripts only read the local cache.
+Four tabs: context, collaborative filtering from your own picks, keyword matching, and semantic search. For the two search tabs, also run `python3 scripts/add_descriptions.py` (needs the private older database) and `.venv/bin/python -m scripts.embed`. Download all-MiniLM-L6-v2 and bge-small-en-v1.5 from Hugging Face once first; the scripts only read the local cache.
 
 ## Getting started
 

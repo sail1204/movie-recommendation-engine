@@ -1,4 +1,5 @@
-"""Local movie recommender in four screens: welcome, popular, for you and describe it.
+"""Local movie recommender with four tabs: context, collaborative filtering,
+keyword matching and semantic search.
 
     .venv/bin/streamlit run app.py
 """
@@ -14,18 +15,21 @@ import sqlite3
 
 import streamlit as st
 
-from recommender.neighbours import TOP, closest, recommend
+from recommender import keywords
+from recommender.neighbours import closest, recommend
 from recommender.popularity import LIKED
 
-DATABASE = Path(__file__).resolve().parent / "data/local/movielens_sample_10k.sqlite"
+DATA = Path(__file__).resolve().parent / "data/local"
+DATABASE = DATA / "movielens_sample_10k.sqlite"
 PICKS = 5
 YOU = "you"  # Cannot clash with the numeric user IDs.
 PER_ROW = 5
 STARTERS = 15
-NEIGHBOURS = 50  # The best of the values tested: see docs/EVALUATION.md.
-MIN_RATINGS = 100  # Stops one 5-star rating topping the highest rated list.
-SCREENS = ["Welcome", "Popular", "For you", "Describe it"]
-SEARCH_MODELS = {"minilm": "MiniLM", "bge": "bge-small"}
+NEIGHBOURS = 50  # Default k, the best of the values tested: see docs/EVALUATION.md.
+K_CHOICES = [1, 5, 10, 50, 100, 500]
+TABS = ["1. Context", "2. Collaborative filtering", "3. Keyword matching",
+        "4. Semantic search"]
+MODEL = "bge"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 COLOURS = {  # Poster stand-ins, coloured by a film's first listed genre.
     "Action": "#8E2C2C", "Adventure": "#1F6F5C", "Animation": "#6B3FA0",
@@ -48,6 +52,10 @@ STYLE = """
 .why {font-size: .8rem; opacity: .75; min-height: 2.6em; margin-bottom: 14px;}
 .bar {height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); margin-bottom: 5px;}
 .bar div {height: 4px; border-radius: 2px; background: #E5484D;}
+[data-testid="stSidebar"] button {justify-content: flex-start; padding: .7rem 1rem;
+    border-radius: 8px;}
+[data-testid="stSidebar"] button div, [data-testid="stSidebar"] button p {
+    text-align: left; justify-content: flex-start;}
 </style>
 """
 
@@ -71,13 +79,9 @@ def load():
         films = {
             film: (*split_title(title), [g for g in genres.split("|") if g in COLOURS])
             for film, title, genres in db.execute("SELECT movie_id, title, genres FROM movies")}
-        rated = db.execute(
-            "SELECT movie_id, avg(rating), count(*) FROM ratings GROUP BY movie_id "
-            "HAVING count(*) >= ? ORDER BY avg(rating) DESC, count(*) DESC, movie_id LIMIT ?",
-            (MIN_RATINGS, TOP)).fetchall()
     counts = Counter(film for chosen in liked.values() for film in chosen)
     popular = sorted(counts, key=lambda film: (-counts[film], film))
-    return dict(liked), films, counts, popular, rated
+    return dict(liked), films, counts, popular
 
 
 def poster(film: int, corner: str = "") -> str:
@@ -121,119 +125,188 @@ def label(film: int) -> str:
     return f"{films[film][0]} ({films[film][1]})"
 
 
-def context(title: str, seeing: str, how: str, next_step: str) -> None:
-    """The same short explanation at the top of every screen."""
-    st.subheader(title)
-    with st.container(border=True):
-        st.markdown(f"**What you're seeing:** {seeing}\n\n"
-                    f"**How it's chosen:** {how}\n\n"
-                    f"**Next:** {next_step}")
+def explain(*points: str) -> None:
+    """The concept, below what the tab shows."""
+    st.divider()
+    st.subheader("How it works")
+    st.markdown("\n".join(f"- {point}" for point in points))
 
 
-def welcome() -> None:
-    context("Welcome: the highest rated films",
-            "Films that viewers scored best. This app helps you find your next film, "
-            "going from general suggestions to personal ones.",
-            f"Average star rating, counting only films with at least {MIN_RATINGS} ratings, "
-            "so one enthusiastic fan cannot put a film on top.",
-            "See what the most people enjoy, then pick your own favourites.")
-    grid(rated, lambda place, item: card(
-        place, item[0], f"★ {item[1]:.1f} from {item[2]:,} ratings", item[1] / 5))
+def context_tab() -> None:
+    st.subheader("The problem")
+    st.markdown("There are far more films than anyone can look through. We want to help "
+                "someone find a film they will enjoy, whether or not they know what they want.")
+    st.subheader("The data")
+    st.markdown(
+        "- **Ratings:** MovieLens 32M from GroupLens. 32 million ratings, about 200,000 "
+        "people, about 84,000 rated films, 1995 to 2023.\n"
+        "- **What this app uses:** a sample of 10,000 people, about 1.55 million ratings.\n"
+        "- **Likes:** a rating of 4 stars or more.\n"
+        "- **Descriptions:** about 9,200 films, from Wikipedia and an earlier film database. "
+        "Films released after 2018 have none.")
+    st.subheader("What makes it hard")
+    st.markdown(
+        "- **Mostly blank:** each person has rated a tiny share of the films.\n"
+        "- **New people:** with no ratings, we know nothing about their taste.\n"
+        "- **Words differ:** people describe a film differently from how it is written up.")
+    st.subheader("What each tab shows")
+    st.markdown(
+        "| Tab | Input | Output |\n|---|---|---|\n"
+        "| 2. Collaborative filtering | 5 films you like | Films that similar people liked |\n"
+        "| 3. Keyword matching | A description | Films whose text has your words |\n"
+        "| 4. Semantic search | A description | Films whose meaning is closest |")
 
 
-def popular_screen() -> None:
-    context("Popular: films people like",
-            "Recommendations anyone would get. They do not depend on your taste yet.",
-            "The number of people who gave the film 4 stars or more. A film can be here "
-            "without the highest average, because far more people have watched it.",
-            "Tell us a few films you like, to get your own list.")
-    grid(popular[:TOP], lambda place, film: card(
-        place, film, f"Liked by {counts[film]:,} people", None))
+def calculation(picks: set, matches: list, films_shown: list) -> None:
+    """The numbers behind this list. matches holds (similarity, user), closest first."""
+    st.subheader("The calculation")
+    st.markdown("**Step 1. How similar is each person to you?** "
+                "Similarity = films you both like ÷ films either of you likes.")
+    rows = ["| Person | Both like | Either likes | Similarity |", "|---|---|---|---|"]
+    for place, (score, user) in enumerate(matches[:5], 1):
+        rows.append(f"| {place} | {len(picks & liked[user])} | {len(picks | liked[user])} "
+                    f"| {score:.3f} |")
+    st.markdown("\n".join(rows))
+    st.caption(f"The closest {min(5, len(matches))} of the {len(matches)} people used.")
+
+    st.markdown("**Step 2. Score each film you have not picked.** "
+                "Score = the similarities of the people who liked it, added up. "
+                "The highest score comes first.")
+    rows = ["| Rank | Film | Liked by | Score |", "|---|---|---|---|"]
+    for place, film in enumerate(films_shown, 1):
+        votes = [score for score, user in matches if film in liked[user]]
+        rows.append(f"| {place} | {label(film).replace('|', '/')} | {len(votes)} "
+                    f"| {sum(votes):.3f} |")
+    st.markdown("\n".join(rows))
+    st.caption("A film liked by fewer people can rank higher if they are closer to you.")
 
 
-def for_you() -> None:
-    context("For you: your own recommendations",
-            "A list built from the films you pick.",
-            f"We find the {NEIGHBOURS} people whose likes overlap yours the most, and suggest "
-            "what they enjoyed that you have not picked.",
-            f"Pick at least {PICKS} films below. Your list appears as soon as you do.")
+def collaborative_tab() -> None:
+    st.subheader("Collaborative filtering")
+    st.markdown(f"Pick at least {PICKS} films you like to get recommendations.")
     st.multiselect("Search", [f for f in popular if counts[f] >= 20], key="picks",
                    format_func=label, label_visibility="collapsed",
                    placeholder="Type a title, or click films below")
+    k = st.select_slider("K: how many similar people to ask", K_CHOICES, key="k")
     picks = set(st.session_state.picks)
     if len(picks) < PICKS:
         st.progress(len(picks) / PICKS, text=f"{len(picks)} of {PICKS} picked")
         grid(popular[:STARTERS], starter)
-        return
+    else:
+        st.button("Choose again", on_click=lambda: st.session_state.update(picks=[]))
+        everyone = {**liked, YOU: picks}
+        matches = closest(YOU, everyone, k)
+        neighbours = [user for _, user in matches]
+        st.subheader("Your recommendations")
 
-    st.button("Choose again", on_click=lambda: st.session_state.update(picks=[]))
-    everyone = {**liked, YOU: picks}
-    neighbours = [user for _, user in closest(YOU, everyone, NEIGHBOURS)]
-    st.subheader("Your recommendations")
-    st.caption("Each card shows how many of those similar people liked the film. "
-               "Choose again to see how different picks change the list.")
+        def mine(place, film):
+            found = sum(film in liked[user] for user in neighbours)
+            reason = (f"Liked by {found} of {len(neighbours)} similar people" if found
+                      else "Popular pick")
+            card(place, film, reason, found / len(neighbours) if found else None)
 
-    def mine(place, film):
-        found = sum(film in liked[user] for user in neighbours)
-        reason = (f"Liked by {found} of {len(neighbours)} similar people" if found
-                  else "Popular pick")
-        card(place, film, reason, found / len(neighbours) if found else None)
+        found_films = recommend(YOU, everyone, picks, popular, k)
+        grid(found_films, mine)
+        calculation(picks, matches, found_films)
+    explain(
+        "It uses only **who liked what**. It never reads about the films.",
+        f"It finds the **K people** whose likes overlap yours the most. K is {k} now.",
+        "A small K follows a few close matches, so it can be quirky. A large K drifts "
+        f"towards what is popular. {NEIGHBOURS} did best in our test.",
+        "Overlap is the films you both like, divided by the films either of you likes.",
+        "It suggests what they liked and you have not picked. Closer people count for more.",
+        "**Weakness:** it needs your likes first, and it cannot suggest a film nobody has "
+        "liked. This is the **cold start** problem.")
 
-    grid(recommend(YOU, everyone, picks, popular, NEIGHBOURS), mine)
+
+@st.cache_resource(show_spinner="Loading the film descriptions...")
+def load_texts():
+    source = (DATA / "descriptions.sqlite").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source, uri=True)) as db:
+        stories = {film: (text, page) for film, text, page in db.execute(
+            "SELECT movie_id, text, source_page FROM descriptions")}
+    # Both searches read the title, genres and description of the same films.
+    bags = {film: keywords.words(" ".join([films[film][0], *films[film][2], text]))
+            for film, (text, _) in stories.items() if film in films}
+    return stories, bags
 
 
-@st.cache_resource(show_spinner="Loading the search models...")
-def load_search():
-    """Imported here so the other screens work without the search library."""
+@st.cache_resource(show_spinner="Loading the search model...")
+def load_model():
+    """Imported here so the other tabs work without the search library."""
     import numpy as np
     from sentence_transformers import SentenceTransformer
     from recommender import search
 
-    engines = {}
-    for name, (model_name, prefix) in search.MODELS.items():
-        stored = np.load(search.vectors_file(name))
-        engines[name] = (SentenceTransformer(model_name, local_files_only=True), prefix,
-                         stored["vectors"], stored["ids"])
-    source = (search.DATA / "descriptions.sqlite").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(source, uri=True)) as db:
-        stories = {film: (text, page) for film, text, page in db.execute(
-            "SELECT movie_id, text, source_page FROM descriptions")}
-    return search.nearest, engines, stories
+    model_name, prefix = search.MODELS[MODEL]
+    stored = np.load(search.vectors_file(MODEL))
+    model = SentenceTransformer(model_name, local_files_only=True)
+    return search.nearest, model, prefix, stored["vectors"], stored["ids"]
 
 
-def describe_it() -> None:
-    context("Describe it: search by meaning",
-            "Films whose story is closest to what you type. It works even for films "
-            "that hardly anyone has rated.",
-            "Your words and each film's description are turned into numbers (embeddings), "
-            "and the closest ones are shown. Two models answer, so you can compare them.",
-            "Try a search where you know which film should come up, and see which model finds it.")
-    query = st.text_input("What are you in the mood for?",
-                          placeholder="a space story about a father and daughter")
-    if not query.strip():
-        return
-    try:
-        nearest, engines, stories = load_search()
-    except (ImportError, OSError):
-        st.error("Search is not set up. Install the requirements and run scripts.embed.")
-        return
-    for column, (name, heading) in zip(st.columns(2, gap="medium"), SEARCH_MODELS.items()):
-        model, prefix, vectors, ids = engines[name]
+def ask() -> str:
+    """One search box, kept when you switch between the two search tabs."""
+    return st.text_input("Describe a film", key="query",
+                         placeholder="a space story about a father and daughter").strip()
+
+
+def result(place: int, film: int, stories: dict, note: str = "") -> None:
+    text, page = stories[film]
+    with st.container(border=True):
+        title, year, genres = films[film]
+        st.markdown(f"**{place}. {title}** ({year})")
+        st.caption(" · ".join(genres[:3]))
+        if note:
+            st.markdown(note)
+        st.text(text[:220].rsplit(" ", 1)[0] + "…")
+        st.caption(f"[Source]({page})")
+
+
+def keyword_tab() -> None:
+    st.subheader("Keyword matching")
+    st.markdown("Describe a film. You get the films whose text contains your words.")
+    query = ask()
+    if query:
+        try:
+            stories, bags = load_texts()
+        except sqlite3.Error:
+            st.error("Descriptions not found. Run scripts/add_descriptions.py.")
+            return
+        found = keywords.search(query, bags, counts)
+        if not found:
+            st.info("No film contains any of those words.")
+        for place, (film, matched) in enumerate(found, 1):
+            result(place, film, stories, f"Matched: **{', '.join(sorted(matched))}**")
+    explain(
+        "It looks for your words in each film's title, genres and description.",
+        "A film gets one point for each different word found. Ties go to the more liked film.",
+        "Very common words such as *the* and *about* are ignored.",
+        "**Strength:** simple, fast, and you can see why a film came up.",
+        "**Weakness:** it does not know that *alive* and *comes to life* mean the same.")
+
+
+def semantic_tab() -> None:
+    st.subheader("Semantic search and embeddings")
+    st.markdown("Describe a film. You get the films whose meaning is closest.")
+    query = ask()
+    if query:
+        try:
+            stories, _ = load_texts()
+            nearest, model, prefix, vectors, ids = load_model()
+        except (ImportError, OSError, sqlite3.Error):
+            st.error("Search is not set up. Install the requirements and run scripts.embed.")
+            return
         wanted = model.encode(prefix + query, normalize_embeddings=True)
-        column.subheader(heading)
-        for film, _ in nearest(wanted, vectors, ids):
-            text, page = stories[film]
-            with column.container(border=True):
-                title, year, genres = films[film]
-                st.markdown(f"**{title}** ({year})")
-                st.caption(" · ".join(genres[:3]))
-                st.text(text[:180].rsplit(" ", 1)[0] + "…")
-                st.caption(f"[Source]({page})")
-    st.caption("Films released after 2018 have no description yet, so they cannot appear.")
-
-
-def move(by: int) -> None:
-    st.session_state.screen += by
+        for place, (film, _) in enumerate(nearest(wanted, vectors, ids), 1):
+            result(place, film, stories)
+    explain(
+        "An **embedding** is a list of numbers standing for the meaning of a piece of text. "
+        "Here it has 384 numbers.",
+        "Each film's title, genres and description were turned into an embedding in advance.",
+        "**Semantic search** turns your words into an embedding too, and shows the closest films.",
+        "The model is bge-small, running on this computer.",
+        "**Weakness:** it cannot say why a film matched, words in titles can pull results, "
+        "and it reads only the start of a long description.")
 
 
 st.set_page_config(page_title="Movie Recommender", page_icon="🎬", layout="wide")
@@ -242,17 +315,14 @@ st.title("🎬 Movie Recommender")
 if not DATABASE.exists():
     st.error("Sample database not found. Build it with the scripts in the README.")
     st.stop()
-liked, films, counts, popular, rated = load()
-# Re-assigning keeps the picks when their widgets are not on screen.
+liked, films, counts, popular = load()
+# Re-assigning keeps values when their widgets are not on screen.
 st.session_state.picks = st.session_state.get("picks", [])
-screen = st.session_state.setdefault("screen", 0)
+st.session_state.query = st.session_state.get("query", "")
+st.session_state.k = st.session_state.get("k", NEIGHBOURS)
 
-back, middle, forward = st.columns([1, 4, 1], vertical_alignment="center")
-if screen > 0:
-    back.button("← Back", on_click=move, args=(-1,), width="stretch")
-middle.progress((screen + 1) / len(SCREENS),
-                text=f"Step {screen + 1} of {len(SCREENS)}: {SCREENS[screen]}")
-if screen < len(SCREENS) - 1:
-    forward.button("Next →", on_click=move, args=(1,), type="primary", width="stretch")
-
-(welcome, popular_screen, for_you, describe_it)[screen]()
+tab = st.session_state.setdefault("tab", TABS[0])
+for name in TABS:
+    st.sidebar.button(name, key=f"tab-{name}", type="primary" if name == tab else "tertiary",
+                      on_click=st.session_state.update, kwargs={"tab": name}, width="stretch")
+dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab)))[tab]()
