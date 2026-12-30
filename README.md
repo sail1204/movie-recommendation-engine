@@ -4,14 +4,14 @@ Helps someone find a film they will enjoy, whether they want suggestions based o
 
 ## The app
 
-| Tab | What it does |
-|---|---|
-| 1. Context | The problem, the data and what each tab shows |
-| 2. Collaborative filtering | Recommendations from films you pick, with a K selector and the calculation |
-| 3. Keyword matching | Finds films whose text contains your words |
-| 4. Semantic search: one embedding per film | Finds films closest in meaning, with a primer on embeddings |
-| 5. Semantic search: chunk embeddings | Compares passages, shows the one that matched and how text is cut |
-| 6. Hybrid search | Combines keyword matching and chunk embeddings, with the calculation |
+| Group | Tab | What it does |
+|---|---|---|
+| | Context | The problem, the data and what each tab shows |
+| Search | Keyword matching | Finds films whose text contains your words |
+| Search | Semantic search: one embedding per film | Finds films closest in meaning, with a primer on embeddings |
+| Search | Semantic search: chunk embeddings | Compares passages, shows the one that matched and how text is cut |
+| Search | Hybrid search | Combines keyword matching and chunk embeddings, with the calculation |
+| Recommendation | Collaborative filtering | Recommendations from films you pick, with a K selector and the calculation |
 
 The search tabs have an **Evaluations** view where you can add a search and see how each method ranks the right film.
 
@@ -59,11 +59,12 @@ The test window has not been scored. Details and limits: [docs/EVALUATION.md](do
 | Language | Python 3.12 |
 | App | Streamlit |
 | Data storage | SQLite |
-| Embedding models | bge-small-en-v1.5 and all-MiniLM-L6-v2, through sentence-transformers, run locally |
+| Embedding models | bge-small-en-v1.5 (used by the app) and all-MiniLM-L6-v2 (for comparison), run locally |
+| Model engine | ONNX Runtime in the app; sentence-transformers to embed the films |
 | Vector search | NumPy, comparing every vector |
 | Tests | unittest |
 
-Versions are pinned in [requirements.txt](requirements.txt), which runs the app, and [requirements-build.txt](requirements-build.txt), which also makes the embeddings. The app runs bge-small with ONNX Runtime to save memory.
+Versions are pinned in [requirements.txt](requirements.txt), which runs the app, and [requirements-build.txt](requirements-build.txt), which also makes the embeddings.
 
 ## How search works
 
@@ -97,13 +98,21 @@ python3 scripts/sample_32m.py
 .venv/bin/streamlit run app.py
 ```
 
-Tabs 1 and 2 work from this. **The search tabs need film descriptions**, which `scripts/add_descriptions.py` copies from a private database that is not part of this repository, so they do not work from a fresh copy. With that database in place, download the two models from Hugging Face once, then:
+The Context and Collaborative filtering tabs work from this. **The search tabs need film descriptions**, which `scripts/add_descriptions.py` copies from a private database that is not part of this repository, so they do not work from a fresh copy. With that database in place, download the two models from Hugging Face once, then:
 
 ```sh
 python3 scripts/add_descriptions.py
 .venv/bin/python -m scripts.embed
 .venv/bin/python -m scripts.embed_chunks
 ```
+
+### A smaller version for hosting
+
+```sh
+LIGHT=1 .venv/bin/streamlit run app.py
+```
+
+This keeps one model and one chunk size, and hides the form for adding searches. Peak memory fell from 1,235 MB to 836 MB on a Mac, with search scores unchanged.
 
 ## Evaluate and test
 

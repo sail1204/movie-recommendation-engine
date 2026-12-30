@@ -113,6 +113,19 @@ Reciprocal rank fusion (k = 60, the usual default, not tuned) of keyword matchin
 
 The best result so far on all four measures. Some films do worse than in their better list, for example The Lion King (65th with 300-word chunks, 352nd hybrid). The chunk size was chosen on these same searches, so expect a smaller gain on new ones.
 
+## Recommender scoreboard (2026-12-30)
+
+`python3 -m recommender.rec_eval`: the 10k sample, validation window, 315 returning users, 10 films each. Jaccard similarity on liked films.
+
+| Method | Hit rate | Recall@10 | NDCG@10 | Different films shown |
+|---|---:|---:|---:|---:|
+| Popular films | 32.7% | 0.036 | 0.087 | 142 |
+| 5 similar people | 39.7% | 0.039 | 0.107 | 599 |
+| 50 similar people | 47.9% | 0.059 | 0.138 | 327 |
+| 500 similar people | 42.2% | 0.049 | 0.122 | 208 |
+
+50 is best of these on hit rate, recall and NDCG. Fewer neighbours show more variety; popularity shows the least. No uncertainty estimate; test window unscored.
+
 ## Memory, for hosting (2026-12-30)
 
 Peak memory of the app on a Mac after opening every tab, measured with Streamlit's test runner. Search scores were unchanged.

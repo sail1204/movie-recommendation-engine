@@ -14,7 +14,7 @@ import sqlite3
 
 import streamlit as st
 
-from recommender import hybrid, keywords, search_eval
+from recommender import hybrid, keywords, rec_eval, search_eval
 from recommender.neighbours import closest, recommend
 from recommender.popularity import LIKED
 
@@ -40,9 +40,13 @@ PER_ROW = 5
 STARTERS = 15
 NEIGHBOURS = 50  # Default k, the best of the values tested: see docs/EVALUATION.md.
 K_CHOICES = [1, 5, 10, 50, 100, 500]
-TABS = ["1. Context", "2. Collaborative filtering", "3. Keyword matching",
-        "4. Semantic search: one embedding per film", "5. Semantic search: chunk embeddings",
-        "6. Hybrid search"]
+GROUPS = {  # Side tabs under their headings, in the order shown.
+    "": ["Context"],
+    "Search": ["Keyword matching", "Semantic search: one embedding per film",
+               "Semantic search: chunk embeddings", "Hybrid search"],
+    "Recommendation": ["Collaborative filtering"],
+}
+TABS = [name for names in GROUPS.values() for name in names]
 MODEL = "bge"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 COLOURS = {  # Poster stand-ins, coloured by a film's first listed genre.
@@ -166,11 +170,13 @@ def context_tab() -> None:
     st.subheader("What each tab shows")
     st.markdown(
         "| Tab | Input | Output |\n|---|---|---|\n"
-        "| 2. Collaborative filtering | 5 films you like | Films that similar people liked |\n"
-        "| 3. Keyword matching | A description | Films whose text has your words |\n"
-        "| 4. Semantic search: one embedding per film | A description | Films whose meaning is closest |\n"
-        "| 5. Semantic search: chunk embeddings | A description | The closest passage in each film |\n"
-        "| 6. Hybrid search | A description | Words and meaning combined |")
+        "| **Search** | | |\n"
+        "| Keyword matching | A description | Films whose text has your words |\n"
+        "| Semantic search: one embedding per film | A description | Films whose meaning is closest |\n"
+        "| Semantic search: chunk embeddings | A description | The closest passage in each film |\n"
+        "| Hybrid search | A description | Words and meaning combined |\n"
+        "| **Recommendation** | | |\n"
+        "| Collaborative filtering | 5 films you like | Films that similar people liked |")
 
 
 def calculation(picks: set, matches: list, films_shown: list) -> None:
@@ -197,8 +203,70 @@ def calculation(picks: set, matches: list, films_shown: list) -> None:
     st.caption("A film liked by fewer people can rank higher if they are closer to you.")
 
 
+@st.cache_data(show_spinner="Scoring the recommenders on past ratings...")
+def recommender_scores() -> tuple:
+    with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
+        return rec_eval.evaluate(*rec_eval.split(db))
+
+
+def recommender_evaluations() -> None:
+    st.markdown(
+        "#### Are these recommendations any good?\n"
+        "We cannot ask people, so we **replay the past**. Each method sees only ratings from "
+        "before a cut-off date and suggests 10 films to each user. We then check which of "
+        "those films the user **went on to like**.")
+    st.markdown("#### How it was built")
+    st.markdown(
+        "1. **Cut the timeline.** Each method sees only ratings before a date in 2018.\n"
+        "2. **Pick the users:** people who had liked films before that date and liked more "
+        "after it.\n"
+        "3. **Recommend 10 films** to each, from popular films and from 5, 50 or 500 similar "
+        "people. It uses the same logic as the Recommend tab.\n"
+        "4. **Compare** each list with what the person went on to like, and average.")
+    st.markdown("#### Why it is built this way")
+    st.markdown(
+        "- **More than one number.** Hit rate only asks whether *any* of the 10 was liked. "
+        "NDCG also checks whether the good ones were near the top.\n"
+        "- **Accuracy is not everything.** *Different films shown* catches a method that "
+        "offers everyone the same titles.\n"
+        "- **A bar for what comes next.** A new method has to beat these numbers to be worth "
+        "adding.\n"
+        "- **No peeking at the future.** Splitting ratings at random would let a method "
+        "learn from later ones and look better than it is.")
+    if st.button("Run the scoreboard (about 30 seconds)", type="primary"):
+        st.session_state.scored = True
+    if not st.session_state.get("scored"):
+        return
+    users, results = recommender_scores()
+    st.markdown(f"**Scores for {users} returning users**")
+    rows = ["| Method | Hit rate | Recall | NDCG | Different films shown |",
+            "|---|---|---|---|---|"]
+    for method, scores in results.items():
+        name = "Popular films" if method == 0 else f"{method} similar people"
+        rows.append(f"| {name} | {scores['hit_rate']:.1%} | {scores['recall']:.3f} | "
+                    f"**{scores['ndcg']:.3f}** | {scores['films_shown']:,} |")
+    st.markdown("\n".join(rows))
+    st.markdown(
+        "- **Hit rate:** share of users who liked at least one of the 10.\n"
+        "- **Recall:** of all the films a user went on to like, the share that was in the 10.\n"
+        "- **NDCG:** like recall, but films nearer the top count for more. 0 to 1.\n"
+        "- **Different films shown:** variety across all users. A low number means everyone "
+        "is offered much the same films.")
+    st.caption("Higher is better for the first three. These are validation figures on a "
+               "10,000-user sample; the final test period has not been scored. A film not "
+               "rated later may still have been a good suggestion.")
+
+
 def collaborative_tab() -> None:
     st.subheader("Collaborative filtering")
+    recommend_part, eval_part = st.tabs(["Recommend", "Evaluations"])
+    with recommend_part:
+        collaborative_recommend()
+    with eval_part:
+        recommender_evaluations()
+
+
+def collaborative_recommend() -> None:
     st.markdown(f"Pick at least {PICKS} films you like to get recommendations.")
     st.multiselect("Search", [f for f in popular if counts[f] >= 20], key="picks",
                    format_func=label, label_visibility="collapsed",
@@ -564,7 +632,7 @@ def chunk_search() -> None:
     st.divider()
     st.subheader("What is chunking?")
     st.markdown(
-        "A model can only read so much at once. Our model stops at 512 tokens, so on tab 4 "
+        "A model can only read so much at once. Our model stops at 512 tokens, so with one embedding per film "
         "the end of a long description is never read. **Chunking** cuts the text into "
         "smaller pieces first, and each piece gets its own embedding.")
     st.code("long description -> chunks -> one embedding each -> find the closest chunk",
@@ -705,8 +773,13 @@ st.session_state.k = st.session_state.get("k", NEIGHBOURS)
 st.session_state.size = st.session_state.get("size", 200)
 
 tab = st.session_state.setdefault("tab", TABS[0])
-for name in TABS:
-    st.sidebar.button(name, key=f"tab-{name}", type="primary" if name == tab else "tertiary",
-                      on_click=st.session_state.update, kwargs={"tab": name}, width="stretch")
-dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab, chunking_tab,
-               hybrid_tab)))[tab]()
+for group, names in GROUPS.items():
+    if group:
+        st.sidebar.markdown(f"**{group.upper()}**")
+    for name in names:
+        st.sidebar.button(name, key=f"tab-{name}",
+                          type="primary" if name == tab else "tertiary",
+                          on_click=st.session_state.update, kwargs={"tab": name},
+                          width="stretch")
+dict(zip(TABS, (context_tab, keyword_tab, semantic_tab, chunking_tab, hybrid_tab,
+               collaborative_tab)))[tab]()
