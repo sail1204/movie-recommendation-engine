@@ -11,8 +11,9 @@ Helps someone find a film they will enjoy, whether or not they know what they wa
 | Keyword matching | Finds films whose text contains your words |
 | Semantic search: one embedding per film | Finds films closest in meaning, using local embeddings (bge-small) |
 | Semantic search: chunk embeddings | The same, comparing passages of each description |
+| Hybrid search | Combines keyword matching and chunk embeddings |
 
-Not built yet: matrix factorisation, a hybrid ranker and an LLM layer.
+Not built yet: matrix factorisation and an LLM layer.
 
 ## Results so far
 
@@ -24,7 +25,7 @@ Validation window only; the test window has not been scored. Details and limits 
 | Popularity, 315 returning users in the 10k-user sample | 32.7% |
 | 50 nearest neighbours, same 315 users | 47.9% |
 
-On a first test of 24 searches, keyword matching put the right film in the top 5 nine times and each embedding model seven times. The test is too small to call a winner.
+On a first test of 24 searches, hybrid search put the right film in the top 5 13 times (MRR 0.41), against 9 for keyword matching (0.31). The test is small and mostly written by the AI assistant.
 
 ## Run it
 

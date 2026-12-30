@@ -14,7 +14,7 @@ import sqlite3
 
 import streamlit as st
 
-from recommender import keywords, search_eval
+from recommender import hybrid, keywords, search_eval
 from recommender.neighbours import closest, recommend
 from recommender.popularity import LIKED
 
@@ -27,7 +27,8 @@ STARTERS = 15
 NEIGHBOURS = 50  # Default k, the best of the values tested: see docs/EVALUATION.md.
 K_CHOICES = [1, 5, 10, 50, 100, 500]
 TABS = ["1. Context", "2. Collaborative filtering", "3. Keyword matching",
-        "4. Semantic search: one embedding per film", "5. Semantic search: chunk embeddings"]
+        "4. Semantic search: one embedding per film", "5. Semantic search: chunk embeddings",
+        "6. Hybrid search"]
 MODEL = "bge"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 COLOURS = {  # Poster stand-ins, coloured by a film's first listed genre.
@@ -154,7 +155,8 @@ def context_tab() -> None:
         "| 2. Collaborative filtering | 5 films you like | Films that similar people liked |\n"
         "| 3. Keyword matching | A description | Films whose text has your words |\n"
         "| 4. Semantic search: one embedding per film | A description | Films whose meaning is closest |\n"
-        "| 5. Semantic search: chunk embeddings | A description | The closest passage in each film |")
+        "| 5. Semantic search: chunk embeddings | A description | The closest passage in each film |\n"
+        "| 6. Hybrid search | A description | Words and meaning combined |")
 
 
 def calculation(picks: set, matches: list, films_shown: list) -> None:
@@ -260,24 +262,32 @@ def result(place: int, film: int, stories: dict, note: str = "") -> None:
         st.caption(f"[Source]({page})")
 
 
-@st.cache_data(show_spinner=False)
-def rank_for(method: str, query: str, film: int) -> int | None:
-    """Where the right film lands among all described films."""
+HYBRID_CHUNK = 200  # The best chunk size in the test: see docs/EVALUATION.md.
+
+
+def ranking(method: str, query: str) -> list:
+    """Every film the method can return, best first."""
     _, bags = load_texts()
     if method == "keyword":
-        results = keywords.search(query, bags, counts, len(bags))
-    elif method.startswith("chunk"):
+        return keywords.search(query, bags, counts, len(bags))
+    if method == "hybrid":
+        return hybrid.fuse(ranking("keyword", query), ranking(f"chunk{HYBRID_CHUNK}", query))
+    if method.startswith("chunk"):
         from recommender import chunks
 
         _, model, prefix, _, _ = load_model(chunks.MODEL)
         ids, _, vectors = load_chunks(int(method.removeprefix("chunk")))
         wanted = model.encode(prefix + query, normalize_embeddings=True)
-        results = chunks.best_per_film(wanted, vectors, ids)
-    else:
-        nearest, model, prefix, vectors, ids = load_model(method)
-        wanted = model.encode(prefix + query, normalize_embeddings=True)
-        results = nearest(wanted, vectors, ids, len(ids))
-    return search_eval.rank_of(film, results)
+        return chunks.best_per_film(wanted, vectors, ids)
+    nearest, model, prefix, vectors, ids = load_model(method)
+    wanted = model.encode(prefix + query, normalize_embeddings=True)
+    return nearest(wanted, vectors, ids, len(ids))
+
+
+@st.cache_data(show_spinner=False)
+def rank_for(method: str, query: str, film: int) -> int | None:
+    """Where the right film lands among all described films."""
+    return search_eval.rank_of(film, ranking(method, query))
 
 
 @st.cache_data(show_spinner=False)
@@ -296,6 +306,8 @@ COMPARING = {
                 "is whether searching by meaning beats searching for words.",
     "chunking": "**Here:** the same model (bge) with and without chunking, at three chunk "
                 "sizes, so the only thing that changes is how the text is cut.",
+    "hybrid": "**Here:** the combined list beside its two ingredients. Combining is only "
+              "worth it if it beats both.",
 }
 
 
@@ -590,6 +602,74 @@ def chunking_tab() -> None:
         st.error("Chunking is not set up. Run scripts.embed_chunks.")
 
 
+def hybrid_search() -> None:
+    st.markdown("Describe a film. Keyword matching and chunk embeddings each rank the films, "
+                "and the two lists are combined.")
+    query = ask()
+    if query:
+        stories, _ = load_texts()
+        by_words = ranking("keyword", query)
+        by_meaning = ranking(f"chunk{HYBRID_CHUNK}", query)
+        calculation = ["| Film | By words | By meaning | Sum | Score |", "|---|---|---|---|---|"]
+        for place, (film, score) in enumerate(hybrid.fuse(by_words, by_meaning)[:5], 1):
+            word_rank = search_eval.rank_of(film, by_words)
+            meaning_rank = search_eval.rank_of(film, by_meaning)
+            result(place, film, stories,
+                   f"By words: **{word_rank or 'no match'}** · "
+                   f"By meaning: **{meaning_rank or 'no match'}**")
+            parts = " + ".join(f"1/{hybrid.K + rank}" for rank in (word_rank, meaning_rank) if rank)
+            calculation.append(f"| {label(film).replace('|', '/')} | {word_rank or '-'} | "
+                               f"{meaning_rank or '-'} | {parts} | {score:.4f} |")
+        st.subheader("The calculation for your search")
+        st.markdown("\n".join(calculation))
+    st.divider()
+    st.subheader("What is hybrid search?")
+    st.markdown(
+        "Words and meaning fail in different ways. Keyword matching is exact but does not "
+        "know that two phrases mean the same. Embeddings know that, but can miss a name or a "
+        "specific detail. **Hybrid search** uses both.")
+    st.subheader("How it was built")
+    st.markdown(
+        "Your sentence goes through two searches from the earlier tabs, and their lists are "
+        "merged. No new model or embeddings were needed.\n\n"
+        "1. **Rank by words.** Count how many of your words appear in each film's title, "
+        "genres and description. Films with none are left out.\n"
+        "2. **Rank by meaning.** Your sentence becomes an embedding (bge-small) and is "
+        f"compared with every {HYBRID_CHUNK}-word chunk. Each film is ranked by its closest "
+        "chunk.\n"
+        "3. **Merge** the two lists with **reciprocal rank fusion**, and show the top five.")
+    st.code(f"score = 1 / ({hybrid.K} + position by words)  +  "
+            f"1 / ({hybrid.K} + position by meaning)", language=None)
+    st.markdown(
+        "- **Why positions, not raw scores?** A word count of 4 and a similarity of 0.71 are "
+        "on different scales, so adding them would mean nothing.\n"
+        f"- **Why {hybrid.K}?** It is the customary value and was not tuned. It stops one "
+        "1st place from outweighing everything else.\n"
+        "- **Does it help?** See the Evaluations tab, which scores it beside its two "
+        "ingredients.\n"
+        "- **Weakness:** a film ranked well by one list can be pulled down by the other.")
+    st.markdown("**A worked example**")
+    rows = ["| Film | By words | By meaning | Score |", "|---|---|---|---|"]
+    for name, first, second in (("A", 1, 100), ("B", 10, 10), ("C", 300, 1)):
+        rows.append(f"| {name} | {first} | {second} | "
+                    f"{1 / (hybrid.K + first) + 1 / (hybrid.K + second):.4f} |")
+    st.markdown("\n".join(rows))
+    st.markdown("Film **B** wins: fairly good in both beats excellent in only one.")
+
+
+def hybrid_tab() -> None:
+    st.subheader("Hybrid search")
+    search_part, eval_part = st.tabs(["Search", "Evaluations"])
+    try:
+        with search_part:
+            hybrid_search()
+        with eval_part:
+            evaluations("hybrid", {"hybrid": "Hybrid", "keyword": "Keyword",
+                                   f"chunk{HYBRID_CHUNK}": "Chunks (200 words)"})
+    except (ImportError, OSError, sqlite3.Error):
+        st.error("Hybrid search is not set up. Run scripts.embed_chunks.")
+
+
 st.set_page_config(page_title="Movie Recommender", page_icon="🎬", layout="wide")
 st.markdown(STYLE, unsafe_allow_html=True)
 st.title("🎬 Movie Recommender")
@@ -607,4 +687,5 @@ tab = st.session_state.setdefault("tab", TABS[0])
 for name in TABS:
     st.sidebar.button(name, key=f"tab-{name}", type="primary" if name == tab else "tertiary",
                       on_click=st.session_state.update, kwargs={"tab": name}, width="stretch")
-dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab, chunking_tab)))[tab]()
+dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab, chunking_tab,
+               hybrid_tab)))[tab]()

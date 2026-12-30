@@ -100,3 +100,15 @@ The new search ranked beyond 1,000th in every method. Too few searches to choose
 | Keyword matching | — | 0.31 | 5 | 9 | 28.5 |
 
 200 words is the best of the three by MRR and median rank; keyword matching still leads on MRR. With 24 searches, and a size picked on the same searches it is scored on, the gains may not hold on new ones. MiniLM was not tried with chunks.
+
+## Hybrid search (2026-12-30)
+
+Reciprocal rank fusion (k = 60, the usual default, not tuned) of keyword matching and 200-word chunk embeddings. Same 24 searches.
+
+| Method | MRR | Right film first | In top 5 | Median rank |
+|---|---:|---:|---:|---:|
+| Hybrid | 0.41 | 7 | 13 | 3.5 |
+| Keyword matching | 0.31 | 5 | 9 | 28.5 |
+| 200-word chunks | 0.24 | 3 | 9 | 14.5 |
+
+The best result so far on all four measures. Some films do worse than in their better list, for example The Lion King (65th with 300-word chunks, 352nd hybrid). The chunk size was chosen on these same searches, so expect a smaller gain on new ones.

@@ -12,7 +12,8 @@
 - [x] First test set of 20 searches comparing keyword and semantic search
 - [ ] Add searches written by the owner and other people
 - [ ] Based on the results: compare both models, with and without titles
-- [ ] Hybrid search or ranking, only if the results justify it
+- [x] Hybrid search: keyword matching and chunk embeddings
+- [ ] Ask about films: a language model answers from the search results (RAG)
 - [ ] Matrix factorisation
 - [ ] Score the test window once choices are frozen
 
