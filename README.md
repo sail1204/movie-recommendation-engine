@@ -23,7 +23,7 @@ Validation window only; the test window has not been scored. Details and limits 
 | Popularity, 315 returning users in the 10k-user sample | 32.7% |
 | 50 nearest neighbours, same 315 users | 47.9% |
 
-On a first test of 20 searches, keyword matching put the right film in the top 5 nine times and each embedding model seven times. The test is too small to call a winner.
+On a first test of 24 searches, keyword matching put the right film in the top 5 nine times and each embedding model seven times. The test is too small to call a winner.
 
 ## Run it
 

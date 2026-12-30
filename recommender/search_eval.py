@@ -24,6 +24,24 @@ def read_queries(path: Path = QUERIES) -> list:
         return [(row["query"], row["title"]) for row in csv.DictReader(handle)]
 
 
+def add_query(query: str, title: str, path: Path = QUERIES) -> str | None:
+    """Save one search. Returns why it was refused, or None if it was saved."""
+    query = " ".join(query.split())
+    if not keywords.words(query):
+        return "Describe the film in a few words."
+    given_away = keywords.words(query) & keywords.words(title.rsplit("(", 1)[0])
+    if given_away:
+        return f"Leave out words from the title: {', '.join(sorted(given_away))}."
+    if (query.lower(), title) in {(q.lower(), t) for q, t in read_queries(path)}:
+        return "That search is already in the list."
+    text = path.read_text()
+    with path.open("a", newline="") as handle:
+        if text and not text.endswith("\n"):
+            handle.write("\n")
+        csv.writer(handle, lineterminator="\n").writerow([query, title])
+    return None
+
+
 def rank_of(film: int, results: list) -> int | None:
     """1 for the first result, None if the film was not returned at all."""
     return next((place for place, (found, _) in enumerate(results, 1) if found == film), None)
@@ -33,6 +51,11 @@ def summary(ranks: list) -> tuple[int, int, float]:
     """(hits at 1, hits at 5, median rank). Missing films count as last."""
     placed = [rank or float("inf") for rank in ranks]
     return (sum(r <= 1 for r in placed), sum(r <= 5 for r in placed), median(placed))
+
+
+def mrr(ranks: list) -> float:
+    """Mean reciprocal rank: the average of 1 / rank. Missing films score 0."""
+    return sum(1 / rank for rank in ranks if rank) / len(ranks)
 
 
 def main() -> None:
@@ -70,7 +93,7 @@ def main() -> None:
     print(f"\n{len(cases)} searches, {len(texts):,} films")
     for name in systems:
         first, top5, middle = summary(ranks[name])
-        print(f"{name:8} top 1: {first:2}   top 5: {top5:2}   median rank: {middle:g}")
+        print(f"{name:8} MRR: {mrr(ranks[name]):.2f}   top 1: {first:2}   top 5: {top5:2}   median rank: {middle:g}")
 
 
 if __name__ == "__main__":

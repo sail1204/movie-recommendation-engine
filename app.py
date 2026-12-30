@@ -14,7 +14,7 @@ import sqlite3
 
 import streamlit as st
 
-from recommender import keywords
+from recommender import keywords, search_eval
 from recommender.neighbours import closest, recommend
 from recommender.popularity import LIKED
 
@@ -229,14 +229,14 @@ def load_texts():
 
 
 @st.cache_resource(show_spinner="Loading the search model...")
-def load_model():
+def load_model(name: str = MODEL):
     """Imported here so the other tabs work without the search library."""
     import numpy as np
     from sentence_transformers import SentenceTransformer
     from recommender import search
 
-    model_name, prefix = search.MODELS[MODEL]
-    stored = np.load(search.vectors_file(MODEL))
+    model_name, prefix = search.MODELS[name]
+    stored = np.load(search.vectors_file(name))
     model = SentenceTransformer(model_name, local_files_only=True)
     return search.nearest, model, prefix, stored["vectors"], stored["ids"]
 
@@ -259,8 +259,118 @@ def result(place: int, film: int, stories: dict, note: str = "") -> None:
         st.caption(f"[Source]({page})")
 
 
-def keyword_tab() -> None:
-    st.subheader("Keyword matching")
+@st.cache_data(show_spinner=False)
+def rank_for(method: str, query: str, film: int) -> int | None:
+    """Where the right film lands among all described films."""
+    _, bags = load_texts()
+    if method == "keyword":
+        results = keywords.search(query, bags, counts, len(bags))
+    else:
+        nearest, model, prefix, vectors, ids = load_model(method)
+        wanted = model.encode(prefix + query, normalize_embeddings=True)
+        results = nearest(wanted, vectors, ids, len(ids))
+    return search_eval.rank_of(film, results)
+
+
+@st.cache_data(show_spinner=False)
+def described_titles() -> dict:
+    """Database title to film ID, for films that can be searched."""
+    _, bags = load_texts()
+    with closing(sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
+        return {title: film for film, title in db.execute(
+            "SELECT movie_id, title FROM movies ORDER BY title") if film in bags}
+
+
+COMPARING = {
+    "keyword": "**Here:** this is the simple method, and the score to beat. Anything more "
+               "clever has to do better than this to be worth its cost.",
+    "semantic": "**Here:** two embedding models sit beside keyword matching. The question "
+                "is whether searching by meaning beats searching for words.",
+}
+
+
+def evaluations(key: str, methods: dict) -> None:
+    """The test searches, their scores, and a form to add more. methods: name to label."""
+    st.markdown(
+        "#### Is this search any good?\n"
+        "Trying a few searches by eye can mislead: we remember the ones that worked. So we "
+        "keep a fixed list of searches where **we already know the right film**, run them "
+        "all, and count how often the search finds it.")
+    st.markdown(
+        "1. **Write down** a description and the film you mean.\n"
+        "2. **Run** every description through the search.\n"
+        "3. **Check** where the right film came. The search shows 5 films, so anything "
+        "lower is a miss.\n"
+        "4. **Change one thing** in the search, run the same list again, and see if the "
+        "score moves.")
+    st.markdown(COMPARING[key])
+    with st.expander("How to read the score, and how far to trust it"):
+        st.markdown(
+            "- **MRR (mean reciprocal rank):** the one number to compare by. Each search scores "
+            "1 ÷ the right film's position (1st = 1, 2nd = 0.5, 5th = 0.2), and the scores are "
+            "averaged. 0 to 1, higher is better.\n"
+            "- **Right film first:** it was the top result. Higher is better.\n"
+            "- **In the top 5:** a person would have seen it. The easiest score to explain.\n"
+            "- **Median rank:** line up the positions of the right films and take the middle "
+            "one. Lower is better. A median of 20 means half the films came 20th or better.\n"
+            "- **The list is small.** A gap of one or two searches could be luck.\n"
+            "- **One right answer.** Another film may also fit, and still counts as a miss.\n"
+            "- **Who writes matters.** Searches written in your own words are a fairer test "
+            "than tidy ones.")
+    titles = described_titles()
+    with st.form(f"add-{key}", clear_on_submit=False):
+        st.markdown("**Add your own search.** Describe a film as you would to a friend "
+                    "who has forgotten its name. Films after 2018 are not available.")
+        query = st.text_input("Describe the film, without words from its title",
+                              key=f"new-query-{key}")
+        title = st.selectbox("Which film do you mean?", list(titles), index=None,
+                             key=f"new-film-{key}", placeholder="Type a title")
+        if st.form_submit_button("Add", type="primary"):
+            problem = "Choose the film." if title is None else search_eval.add_query(query, title)
+            if problem:
+                st.warning(problem)
+            else:
+                st.success("Added. It is scored below.")
+
+    cases = search_eval.read_queries()
+    unknown = [title for _, title in cases if title not in titles]
+    if unknown:
+        st.warning(f"Skipped, no described film by that name: {', '.join(unknown)}")
+    cases = [(query, title) for query, title in cases if title in titles]
+    if not cases:
+        st.info("No searches yet.")
+        return
+    with st.spinner("Scoring the searches..."):
+        ranks = {name: [rank_for(name, query, titles[title]) for query, title in cases]
+                 for name in methods}
+
+    st.markdown("**Score**")
+    rows = ["| Method | MRR | Right film first | In the top 5 | Median rank |", "|---|---|---|---|---|"]
+    for name, shown in methods.items():
+        first, top5, middle = search_eval.summary(ranks[name])
+        rows.append(f"| {shown} | **{search_eval.mrr(ranks[name]):.2f}** | {first} of {len(cases)} "
+                    f"| {top5} of {len(cases)} | {middle:g} |")
+    st.markdown("\n".join(rows))
+
+    st.markdown("#### The test searches")
+    st.markdown(
+        f"This is the exam the search has to sit: {len(cases)} questions with known answers. "
+        "**Search** is what someone typed, **Right film** is what they meant, and the number "
+        "is where the search put that film: 1 means first, ✅ means in the top 5, and 360 "
+        "means 359 other films came ahead of it. Newest searches are at the top.")
+    rows = ["| Search | Right film | " + " | ".join(methods.values()) + " |",
+            "|---|---|" + "---|" * len(methods)]
+    for i, (query, title) in reversed(list(enumerate(cases))):
+        cells = []
+        for name in methods:
+            rank = ranks[name][i]
+            cells.append("not found" if rank is None else f"{rank} ✅" if rank <= 5 else f"{rank}")
+        safe = query.replace("|", "/")
+        rows.append(f"| {safe} | {label(titles[title])} | " + " | ".join(cells) + " |")
+    st.markdown("\n".join(rows))
+
+
+def keyword_search() -> None:
     st.markdown("Describe a film. You get the films whose text contains your words.")
     query = ask()
     if query:
@@ -282,8 +392,19 @@ def keyword_tab() -> None:
         "**Weakness:** it does not know that *alive* and *comes to life* mean the same.")
 
 
-def semantic_tab() -> None:
-    st.subheader("Semantic search and embeddings")
+def keyword_tab() -> None:
+    st.subheader("Keyword matching")
+    search_part, eval_part = st.tabs(["Search", "Evaluations"])
+    with search_part:
+        keyword_search()
+    with eval_part:
+        try:
+            evaluations("keyword", {"keyword": "Keyword"})
+        except (ImportError, OSError, sqlite3.Error):
+            st.error("Evaluations need the descriptions and the search models.")
+
+
+def semantic_search() -> None:
     st.markdown("Describe a film. You get the films whose meaning is closest.")
     query = ask()
     if query:
@@ -304,6 +425,18 @@ def semantic_tab() -> None:
         "The model is bge-small, running on this computer.",
         "**Weakness:** it cannot say why a film matched, words in titles can pull results, "
         "and it reads only the start of a long description.")
+
+
+def semantic_tab() -> None:
+    st.subheader("Semantic search and embeddings")
+    search_part, eval_part = st.tabs(["Search", "Evaluations"])
+    with search_part:
+        semantic_search()
+    with eval_part:
+        try:
+            evaluations("semantic", {"bge": "bge (used here)", "minilm": "MiniLM", "keyword": "Keyword"})
+        except (ImportError, OSError, sqlite3.Error):
+            st.error("Evaluations need the descriptions and the search models.")
 
 
 st.set_page_config(page_title="Movie Recommender", page_icon="🎬", layout="wide")

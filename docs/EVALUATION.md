@@ -62,3 +62,27 @@ The right film was in the top 5 of keyword matching or bge for 12 of 20. That co
 Limits: the searches were written by the AI assistant, not by users; 20 is too few to separate 9 from 7; only one film counts as right; words shared with descriptions were not controlled, which can favour keyword matching.
 
 Four searches were reworded after an early run because they used a title word. Scores moved a lot: with "young lion", bge ranked The Lion King first; with "young big cat", 110th. Results depend heavily on wording.
+
+### With three searches by the owner (2026-12-30)
+
+23 searches: the 20 above and 3 written by the owner, wording unchanged (film titles corrected to match the database).
+
+| Method | Right film first | Right film in top 5 | Median rank |
+|---|---:|---:|---:|
+| Keyword matching | 5 | 9 | 24 |
+| all-MiniLM-L6-v2 | 4 | 7 | 23 |
+| bge-small-en-v1.5 | 3 | 7 | 33 |
+
+None of the owner's three reached the top 5 in any method. The Shawshank Redemption ranked 1st in keyword matching with the assistant's wording and 117th with the owner's.
+
+### 24 searches, with MRR (2026-12-30)
+
+One more owner search added through the app: "a man saves dying children" for Schindler's List. MRR (mean reciprocal rank) is now the single score for comparing versions.
+
+| Method | MRR | Right film first | Right film in top 5 | Median rank |
+|---|---:|---:|---:|---:|
+| Keyword matching | 0.31 | 5 | 9 | 28.5 |
+| all-MiniLM-L6-v2 | 0.24 | 4 | 7 | 27 |
+| bge-small-en-v1.5 | 0.19 | 3 | 7 | 33 |
+
+The new search ranked beyond 1,000th in every method. Too few searches to choose a model.
