@@ -27,7 +27,7 @@ STARTERS = 15
 NEIGHBOURS = 50  # Default k, the best of the values tested: see docs/EVALUATION.md.
 K_CHOICES = [1, 5, 10, 50, 100, 500]
 TABS = ["1. Context", "2. Collaborative filtering", "3. Keyword matching",
-        "4. Semantic search"]
+        "4. Semantic search: one embedding per film", "5. Semantic search: chunk embeddings"]
 MODEL = "bge"
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 COLOURS = {  # Poster stand-ins, coloured by a film's first listed genre.
@@ -153,7 +153,8 @@ def context_tab() -> None:
         "| Tab | Input | Output |\n|---|---|---|\n"
         "| 2. Collaborative filtering | 5 films you like | Films that similar people liked |\n"
         "| 3. Keyword matching | A description | Films whose text has your words |\n"
-        "| 4. Semantic search | A description | Films whose meaning is closest |")
+        "| 4. Semantic search: one embedding per film | A description | Films whose meaning is closest |\n"
+        "| 5. Semantic search: chunk embeddings | A description | The closest passage in each film |")
 
 
 def calculation(picks: set, matches: list, films_shown: list) -> None:
@@ -265,6 +266,13 @@ def rank_for(method: str, query: str, film: int) -> int | None:
     _, bags = load_texts()
     if method == "keyword":
         results = keywords.search(query, bags, counts, len(bags))
+    elif method.startswith("chunk"):
+        from recommender import chunks
+
+        _, model, prefix, _, _ = load_model(chunks.MODEL)
+        ids, _, vectors = load_chunks(int(method.removeprefix("chunk")))
+        wanted = model.encode(prefix + query, normalize_embeddings=True)
+        results = chunks.best_per_film(wanted, vectors, ids)
     else:
         nearest, model, prefix, vectors, ids = load_model(method)
         wanted = model.encode(prefix + query, normalize_embeddings=True)
@@ -286,6 +294,8 @@ COMPARING = {
                "clever has to do better than this to be worth its cost.",
     "semantic": "**Here:** two embedding models sit beside keyword matching. The question "
                 "is whether searching by meaning beats searching for words.",
+    "chunking": "**Here:** the same model (bge) with and without chunking, at three chunk "
+                "sizes, so the only thing that changes is how the text is cut.",
 }
 
 
@@ -404,6 +414,53 @@ def keyword_tab() -> None:
             st.error("Evaluations need the descriptions and the search models.")
 
 
+EXAMPLE = "a toy comes alive"
+COMPARED = ["playthings that move on their own", "a toy shop goes bankrupt",
+            "soldiers fight in a war"]
+
+
+def embedding_primer() -> None:
+    st.divider()
+    st.subheader("What is an embedding?")
+    st.markdown(
+        "A computer cannot compare meanings directly, but it can compare numbers. An "
+        "**embedding** turns a piece of text into a list of numbers that stands for its "
+        "meaning. Texts that mean similar things get similar lists, even when they share "
+        "no words.")
+    try:
+        _, model, _, _, _ = load_model()
+        vectors = model.encode([EXAMPLE, *COMPARED], normalize_embeddings=True)
+    except (ImportError, OSError):
+        st.info("The example needs the search model.")
+    else:
+        first = ", ".join(f"{value:.2f}" for value in vectors[0][:6])
+        st.markdown(f"**Try it:** *{EXAMPLE}* becomes `[{first}, ... ]`, "
+                    f"{len(vectors[0])} numbers in all.")
+        rows = [f"| Compared with *{EXAMPLE}* | Similarity |", "|---|---|"]
+        rows += [f"| {text} | {float(vectors[0] @ other):.2f} |"
+                 for text, other in zip(COMPARED, vectors[1:])]
+        st.markdown("\n".join(rows))
+        st.caption("Higher means closer. These are computed by the model as you watch. "
+                   "Compare the rows with each other; a single score means little alone.")
+    st.subheader("The model used here")
+    st.markdown(
+        "| | |\n|---|---|\n"
+        "| **Name** | bge-small-en-v1.5, from the Beijing Academy of Artificial Intelligence |\n"
+        "| **Kind** | A small transformer (BERT design), trained to place similar texts close |\n"
+        "| **Output** | 384 numbers for any text |\n"
+        "| **Reads** | Up to 512 tokens (pieces of words); the rest is cut off |\n"
+        "| **Closeness** | Cosine similarity: how nearly two lists point the same way |\n"
+        "| **Runs** | On this computer; your search is not sent anywhere |")
+    st.subheader("How this search works")
+    st.markdown(
+        "1. **In advance:** each film's title, genres and description became one embedding.\n"
+        "2. **When you search:** your words become an embedding too.\n"
+        "3. **Then:** the films with the closest embeddings are shown.\n\n"
+        "**Weakness:** it cannot say why a film matched, words in titles can pull results, "
+        "and the end of a long description is never read. The Evaluations tab also scores "
+        "a second model, all-MiniLM-L6-v2.")
+
+
 def semantic_search() -> None:
     st.markdown("Describe a film. You get the films whose meaning is closest.")
     query = ask()
@@ -417,18 +474,11 @@ def semantic_search() -> None:
         wanted = model.encode(prefix + query, normalize_embeddings=True)
         for place, (film, _) in enumerate(nearest(wanted, vectors, ids), 1):
             result(place, film, stories)
-    explain(
-        "An **embedding** is a list of numbers standing for the meaning of a piece of text. "
-        "Here it has 384 numbers.",
-        "Each film's title, genres and description were turned into an embedding in advance.",
-        "**Semantic search** turns your words into an embedding too, and shows the closest films.",
-        "The model is bge-small, running on this computer.",
-        "**Weakness:** it cannot say why a film matched, words in titles can pull results, "
-        "and it reads only the start of a long description.")
+    embedding_primer()
 
 
 def semantic_tab() -> None:
-    st.subheader("Semantic search and embeddings")
+    st.subheader("Semantic search: one embedding per film")
     search_part, eval_part = st.tabs(["Search", "Evaluations"])
     with search_part:
         semantic_search()
@@ -437,6 +487,107 @@ def semantic_tab() -> None:
             evaluations("semantic", {"bge": "bge (used here)", "minilm": "MiniLM", "keyword": "Keyword"})
         except (ImportError, OSError, sqlite3.Error):
             st.error("Evaluations need the descriptions and the search models.")
+
+
+@st.cache_resource(show_spinner="Loading the chunks...")
+def load_chunks(size: int):
+    import numpy as np
+    from recommender import chunks
+
+    stored = np.load(chunks.chunks_file(DATA, size))
+    return stored["ids"], stored["parts"], stored["vectors"]
+
+
+@st.cache_resource(show_spinner=False)
+def raw_descriptions() -> dict:
+    """Film ID to (database title, description)."""
+    from recommender import chunks
+
+    return {film: (title, text) for film, title, _, text in chunks.film_descriptions(DATA)}
+
+
+def chunk_search() -> None:
+    from recommender import chunks
+
+    st.markdown("Describe a film. Each description is cut into passages, and you get the "
+                "films with the **closest passage**.")
+    size = st.select_slider("Words in a chunk", list(chunks.SIZES), key="size")
+    query = ask()
+    if query:
+        stories, _ = load_texts()
+        _, model, prefix, _, _ = load_model(chunks.MODEL)
+        ids, parts, vectors = load_chunks(size)
+        wanted = model.encode(prefix + query, normalize_embeddings=True)
+        for place, (film, row) in enumerate(
+                chunks.best_per_film(wanted, vectors, ids, top=5), 1):
+            title, year, genres = films[film]
+            pieces = chunks.split(raw_descriptions()[film][1], size, chunks.SIZES[size])
+            with st.container(border=True):
+                st.markdown(f"**{place}. {title}** ({year})")
+                st.caption(" · ".join(genres[:3]))
+                st.markdown(f"**Passage that matched** ({int(parts[row]) + 1} of {len(pieces)}):")
+                st.text(pieces[int(parts[row])])
+                st.caption(f"[Source]({stories[film][1]})")
+    st.divider()
+    st.subheader("What is chunking?")
+    st.markdown(
+        "A model can only read so much at once. Our model stops at 512 tokens, so on tab 4 "
+        "the end of a long description is never read. **Chunking** cuts the text into "
+        "smaller pieces first, and each piece gets its own embedding.")
+    st.code("long description -> chunks -> one embedding each -> find the closest chunk",
+            language=None)
+    st.markdown(
+        "- **Chunk size:** too small loses context; too big blurs the details.\n"
+        "- **Overlap:** neighbouring chunks share some words, so an idea cut at the edge "
+        "is not lost.\n"
+        "- **Title on every chunk:** each piece still says which film it is about.\n"
+        "- **Film score:** its single best chunk.\n"
+        "- **The catch:** long descriptions have more chunks, so more chances to match by "
+        "accident. There is also more to store and search.")
+
+
+def see_chunks() -> None:
+    from recommender import chunks
+
+    st.markdown("Pick a film to see how its description is cut.")
+    titles = described_titles()
+    title = st.selectbox("Film", list(titles), index=None, placeholder="Type a title",
+                         key="chunk-film")
+    size = st.select_slider("Words in a chunk", list(chunks.SIZES), key="see-size")
+    if title is None:
+        return
+    text = raw_descriptions()[titles[title]][1]
+    pieces = chunks.split(text, size, chunks.SIZES[size])
+    st.markdown(f"**{len(text.split()):,} words** become **{len(pieces)} chunks**, "
+                f"each sharing {chunks.SIZES[size]} words with the next.")
+    _, model, _, _, _ = load_model(chunks.MODEL)
+    whole = f"{title}. {text}"
+    read = len(model.tokenizer(whole)["input_ids"])
+    if read > model.max_seq_length:
+        st.warning(f"Without chunking this is about {read:,} tokens. The model reads "
+                   f"{model.max_seq_length}, so about {1 - model.max_seq_length / read:.0%} "
+                   "of it is never seen.")
+    else:
+        st.info("This description is short enough to be read whole.")
+    for number, piece in enumerate(pieces, 1):
+        with st.expander(f"Chunk {number} ({len(piece.split())} words)", expanded=number <= 2):
+            st.text(piece)
+
+
+def chunking_tab() -> None:
+    st.subheader("Semantic search: chunk embeddings")
+    search_part, see_part, eval_part = st.tabs(["Search", "See the chunks", "Evaluations"])
+    try:
+        with search_part:
+            chunk_search()
+        with see_part:
+            see_chunks()
+        with eval_part:
+            evaluations("chunking", {
+                "bge": "No chunking", "chunk100": "100 words", "chunk200": "200 words",
+                "chunk300": "300 words", "keyword": "Keyword"})
+    except (ImportError, OSError, sqlite3.Error):
+        st.error("Chunking is not set up. Run scripts.embed_chunks.")
 
 
 st.set_page_config(page_title="Movie Recommender", page_icon="🎬", layout="wide")
@@ -450,9 +601,10 @@ liked, films, counts, popular = load()
 st.session_state.picks = st.session_state.get("picks", [])
 st.session_state.query = st.session_state.get("query", "")
 st.session_state.k = st.session_state.get("k", NEIGHBOURS)
+st.session_state.size = st.session_state.get("size", 200)
 
 tab = st.session_state.setdefault("tab", TABS[0])
 for name in TABS:
     st.sidebar.button(name, key=f"tab-{name}", type="primary" if name == tab else "tertiary",
                       on_click=st.session_state.update, kwargs={"tab": name}, width="stretch")
-dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab)))[tab]()
+dict(zip(TABS, (context_tab, collaborative_tab, keyword_tab, semantic_tab, chunking_tab)))[tab]()

@@ -9,7 +9,8 @@ Helps someone find a film they will enjoy, whether or not they know what they wa
 | Context | The problem, the data and what each tab shows |
 | Collaborative filtering | Recommendations from films you pick, with a K selector and the calculation |
 | Keyword matching | Finds films whose text contains your words |
-| Semantic search | Finds films closest in meaning, using local embeddings (bge-small) |
+| Semantic search: one embedding per film | Finds films closest in meaning, using local embeddings (bge-small) |
+| Semantic search: chunk embeddings | The same, comparing passages of each description |
 
 Not built yet: matrix factorisation, a hybrid ranker and an LLM layer.
 
@@ -42,6 +43,7 @@ The two search tabs also need film descriptions. `scripts/add_descriptions.py` c
 ```sh
 python3 scripts/add_descriptions.py
 .venv/bin/python -m scripts.embed
+.venv/bin/python -m scripts.embed_chunks
 ```
 
 Download all-MiniLM-L6-v2 and bge-small-en-v1.5 from Hugging Face once first; the code only reads the local cache.

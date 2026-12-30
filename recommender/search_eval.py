@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 from statistics import median
 
-from recommender import keywords
+from recommender import chunks, keywords
 from recommender.popularity import LIKED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +82,13 @@ def main() -> None:
         model = SentenceTransformer(model_name, local_files_only=True)
         systems[name] = lambda q, m=model, p=prefix, s=stored: search.nearest(
             m.encode(p + q, normalize_embeddings=True), s["vectors"], s["ids"], len(s["ids"]))
+
+    model_name, prefix = search.MODELS[chunks.MODEL]
+    model = SentenceTransformer(model_name, local_files_only=True)
+    for size in chunks.SIZES:
+        stored = dict(np.load(chunks.chunks_file(data, size)))
+        systems[f"chunk{size}"] = lambda q, s=stored: chunks.best_per_film(
+            model.encode(prefix + q, normalize_embeddings=True), s["vectors"], s["ids"])
 
     ranks = {name: [] for name in systems}
     print("".join(f"{name:>9}" for name in systems) + "   rank of the right film")

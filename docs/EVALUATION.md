@@ -86,3 +86,17 @@ One more owner search added through the app: "a man saves dying children" for Sc
 | bge-small-en-v1.5 | 0.19 | 3 | 7 | 33 |
 
 The new search ranked beyond 1,000th in every method. Too few searches to choose a model.
+
+## Chunked embeddings (2026-12-30)
+
+`.venv/bin/python -m scripts.embed_chunks`, then `.venv/bin/python -m recommender.search_eval`. bge-small, same 24 searches. Each chunk carries the film's title and genres; a film scores by its best chunk. No chunk exceeded the model's limit.
+
+| Setup | Chunks | MRR | Right film first | In top 5 | Median rank |
+|---|---:|---:|---:|---:|---:|
+| No chunking | 9,234 | 0.19 | 3 | 7 | 33 |
+| 100 words, 20 shared | 61,307 | 0.15 | 1 | 7 | 28.5 |
+| 200 words, 40 shared | 32,096 | 0.24 | 3 | 9 | 14.5 |
+| 300 words, 50 shared | 22,212 | 0.20 | 2 | 10 | 26 |
+| Keyword matching | — | 0.31 | 5 | 9 | 28.5 |
+
+200 words is the best of the three by MRR and median rank; keyword matching still leads on MRR. With 24 searches, and a size picked on the same searches it is scored on, the gains may not hold on new ones. MiniLM was not tried with chunks.
